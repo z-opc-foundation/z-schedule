@@ -206,20 +206,13 @@ public class UserServiceImpl implements UserService {
     // ==================== MD5 工具 ====================
 
     private static String md5(String input) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("MD5");
-            // 必须显式指定 UTF-8：默认的 String.getBytes() 按 JVM 的 file.encoding 取字节，
-            // 同一个含非 ASCII 字符的密码在 GBK 机器和 UTF-8 机器上散列不同——账号在一边建、另一边登不上。
-            byte[] digest = md.digest(input.getBytes(StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder();
-            for (byte b : digest) {
-                sb.append(String.format("%02x", b));
-            }
-            return sb.toString();
-        } catch (NoSuchAlgorithmException e) {
-            throw new RuntimeException("MD5 algorithm not available", e);
-        }
+        // 收编到 z-util：MD5 / UTF-8 / 小写 hex，与原实现逐字节一致
+        // （原注释强调的「必须显式 UTF-8」在 ShaUtils.digest 里已是固定口径）。
+        // null 行为保持原样（NPE），故显式 requireNonNull。
+        java.util.Objects.requireNonNull(input, "input");
+        return com.zifang.util.core.encrypt.ShaUtils.digest(input, "MD5", false);
     }
+
 }
 
 
