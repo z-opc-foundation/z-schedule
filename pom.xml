@@ -171,6 +171,21 @@
             <!-- log4j-bom import 已随 2026-10-30 Java17/SB3 火车摘除：parent z-boot-parent:1.2.4 DM 统一 log4j2 2.25.4 族（本仓 2.17.2 直钉一并退役） -->
             <dependency>
                 <groupId>io.github.yuku123</groupId>
+                <artifactId>z-util-core</artifactId>
+                <version>1.2.14</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.yuku123</groupId>
+                <artifactId>z-util-parser-json</artifactId>
+                <version>1.2.14</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.yuku123</groupId>
+                <artifactId>z-util-dsl-kernel</artifactId>
+                <version>1.2.14</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.yuku123</groupId>
                 <artifactId>z-meta-api</artifactId>
                 <version>${z-meta.version}</version>
             </dependency>

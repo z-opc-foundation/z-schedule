@@ -1,5 +1,6 @@
 package com.zifang.z.schedule.core.handler;
 
+import com.zifang.util.core.lang.StringUtil;
 import com.zifang.z.schedule.core.model.ReturnT;
 import com.zifang.z.schedule.core.param.TriggerParam;
 import org.slf4j.Logger;
@@ -57,10 +58,10 @@ public class GraphMaintenanceHandler implements IJobHandler {
         Map<String, String> params = parseParams(triggerParam == null ? null : triggerParam.getExecutorParams());
         List<String> actions = splitList(params.get("actions"), "gc");
         String graphUrl = trimTrailingSlash(params.get("graphUrl"));
-        String graphToken = firstNonBlank(params.get("graphToken"), System.getenv("Z_GRAPH_API_TOKEN"));
+        String graphToken = StringUtil.firstNonBlank(params.get("graphToken"), System.getenv("Z_GRAPH_API_TOKEN"));
         String ossUrl = trimTrailingSlash(params.get("ossUrl"));
-        String ossAccessKey = firstNonBlank(params.get("ossAccessKey"), System.getenv("ZOSS_ACCESS_KEY"));
-        String ossSecretKey = firstNonBlank(params.get("ossSecretKey"), System.getenv("ZOSS_SECRET_KEY"));
+        String ossAccessKey = StringUtil.firstNonBlank(params.get("ossAccessKey"), System.getenv("ZOSS_ACCESS_KEY"));
+        String ossSecretKey = StringUtil.firstNonBlank(params.get("ossSecretKey"), System.getenv("ZOSS_SECRET_KEY"));
         String branch = params.getOrDefault("branch", "main");
         String keep = params.getOrDefault("keep", "").trim();
         int timeoutMs = parseInt(params.get("timeoutMs"), 60000);
@@ -246,16 +247,6 @@ public class GraphMaintenanceHandler implements IJobHandler {
             items.add(fallback);
         }
         return items;
-    }
-
-    private static String firstNonBlank(String a, String b) {
-        if (a != null && !a.trim().isEmpty()) {
-            return a.trim();
-        }
-        if (b != null && !b.trim().isEmpty()) {
-            return b.trim();
-        }
-        return null;
     }
 
     private static String trimTrailingSlash(String url) {
