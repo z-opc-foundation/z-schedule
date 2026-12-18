@@ -38,4 +38,18 @@ public interface ExecutorRegistryService {
      * 加载所有分组 + 实时心跳节点（供 Dashboard /executorLoad 使用）.
      */
     java.util.List<java.util.Map<String, Object>> loadAll();
+
+    /**
+     * 查询某执行器分组下<b>心跳未过期</b>的活跃地址列表。
+     * <p>
+     * 默认实现返回空列表，保证旧的测试替身/自定义实现仍可编译；
+     * 生产实现（{@link com.zifang.z.schedule.web.service.impl.ExecutorRegistryServiceImpl}）
+     * 复用注册表的 90 秒心跳过期口径，过滤掉失联节点。
+     *
+     * @param appName 执行器 AppName
+     * @return 活跃地址列表（去重、保持稳定顺序）
+     */
+    default java.util.List<String> activeAddresses(String appName) {
+        return java.util.Collections.emptyList();
+    }
 }

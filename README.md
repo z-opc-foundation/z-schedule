@@ -3,13 +3,13 @@
 > 分布式任务调度中枢（对标 XXL-Job）—— Leader 选主 + 时间环排期 + 到点触发，以 **Spring Boot Starter** 的形式嵌进宿主应用
 
 一人公司基座的调度中心：`z-schedule-spring-boot-starter` 把调度引擎（`LeaderElector` 抢 DB 锁选主并续约、
-`ScheduleRing` 时间环排期、`JobScheduleEngine` 到点触发并把执行结论落库）连同 7 个 REST Controller 直接装进宿主
+`ScheduleRing` 时间环排期、`JobScheduleEngine` 到点触发并把执行结论落库）连同 9 个 REST Controller 直接装进宿主
 的 Spring 上下文，宿主不必再跑一个独立的 admin 进程；`z-schedule-admin` 则是自带 React 外壳的单体演示应用，
 `java -jar` 起来就是一个能点的调度中心。
 
-**读之前先钉一句边界**：当前版本的触发全部发生在**承载调度引擎的那个 JVM 内**（`JobTriggerServiceImpl`
-从 `ApplicationContext` 取 handler bean），"按注册地址把任务 POST 给远端执行器"这条**出站**派发链尚未实现
-——详见下面「能力边界」。
+**读之前先钉一句边界**：当前版本同时支持**本 JVM 内 handler 触发**（向后兼容）与
+**出站 HTTP 派发到远端执行器**（按 Router 从任务 `executorAddress` 或心跳注册的活跃节点里选地址），
+仅 Leader 派发；详见下面「能力边界」与「远端派发」两节。
 
 ---
 
@@ -47,6 +47,7 @@
 | 执行组 | `controller/JobGroupController` | 分组增删改查、注册节点列表 |
 | 调度日志 | `controller/JobLogController` | 列表/详情/执行日志/清空，按组收口鉴权 |
 | 执行器入站协议 | `controller/ExecutorCallbackController` | `beat` 心跳、`run` 记一行"已下发"并回 `logId`、`callback` 回写 `handle_*` 三列、`kill`、`log`、`activeCount` |
+| 执行器出站派发 | `remote/RemoteExecutorClient` + `controller/RemoteExecutorController` | Leader 按 Router 选节点 POST `TriggerParam` 到 `/remote-executor/run`；执行器侧同步调 handler 并返回 `ReturnT`；失败按重试次数退避 |
 | GLUE 在线改脚本 | `controller/GlueController` | 保存 / 读取 / 版本列表 |
 | 仪表盘 | `controller/ScheduleDashboardController` | 概览、`stats`、`scheduleRecords`、`executorLoad`、`successRateTrend` |
 | 用户与登录 | `controller/UserController` + `auth/LoginSessionStore` | 用户 CRUD、login/logout，会话身份与共享密钥双轨 |
@@ -58,19 +59,28 @@
 `sqlSessionFactorySchedule`。它自带 `@EnableScheduling`，所以宿主记得
 `spring.task.scheduling.pool.size >= 2`（Leader 续约 30s 与周期 reconcile 会互相排队，admin 的 yml 就是设成 2 的）。
 
-### 能力边界（不要照"分布式"两个字expect 远端派发）
+### 能力边界
 
-`z-schedule-core` 里 10 个 router 是**已发布 API，不删**，但派发路径一次都没问过它们。本仓根目录实测：
+`z-schedule-core` 里 10 个 router 是**已发布 API，不删**，并且现在已经真正接入远端派发路径。
+**远端派发已接通**（对标 XXL-Job 出站链路）：
 
-- `grep -rn "JobGroupServiceImpl\.route" . --include=\*.java | grep -c .` ⇒ **0**（含 `src/test` 零调用方）
-- `grep -rn "RestTemplate\|HttpClient\|openConnection\|HttpURLConnection" */src/main/java | grep -c .` ⇒ **0**（无任何出站 HTTP 能力）
+| 场景 | 派发行为 |
+|------|----------|
+| 任务配置了 `JobInfo.executorAddress`（逗号分隔） | 走远端 POST，地址列表即候选集；即使本 JVM 有同名 handler 也优先远端 |
+| 任务未配置地址，本 JVM 无对应 handler bean，且所属 jobGroup 的 appName 有心跳活跃节点 | 走远端 POST；节点来自 `z_schedule_job_registry`，按 90 秒心跳过期口径过滤（复用 `ExecutorRegistryService.activeAddresses`） |
+| 本 JVM 有对应 handler bean 且未配置 `executorAddress` | 保持原有进程内反射调用，向后兼容 |
+| `z.schedule.remote-dispatch-enabled=false` | 整体关闭远端派发，回退本地 handler |
 
-⇒ 任务上的 `executor_route_strategy` 只被存下来、被界面显示出来，**不参与"谁执行"**；
-`JobTriggerServiceImpl` 只从当前 JVM 的 `ApplicationContext` 取 bean。已经通的是**入站**那一半
-（外部应用 POST `/executor/beat` 注册进 `z_schedule_job_registry`）；缺的是出站那一半。
-配 `SHARDING_BROADCAST` 的任务当前**只执行 1 次**且 `broadcastTotal=1 / broadcastIndex=0`
-（`JobTriggerServiceImplBehaviorTest` 钉着；此前 `broadcastTotal` 是默认值 0，按分片写的 handler 会一行都不做）。
-取证与三处联动改造点记在 [`_doc/005_testing/e2e/README.md`](_doc/005_testing/e2e/README.md) §7。
+- **仅 Leader 派发**：Follower 遇到远端任务记 `EXECUTOR_BLOCKED` 且不发 HTTP（手动触发本地 handler 仍可在任意节点执行）。
+- **Router 真正参与选择**：10 个 `ExecutorRouter` 经 `JobGroupServiceImpl.route(strategy, addresses, jobId)` 选择目标；
+  `FAILOVER` 从 Router 选中地址起失败后依次尝试其余节点；`SHARDING_BROADCAST` 向全部节点派发并带 `broadcastIndex`/`broadcastTotal`。
+- **请求与接收端点**：`RemoteExecutorClient` POST JSON（含 `jobId`/`executorHandler`/`executorParams`/`logId`/`executorTimeout`/
+  `executorFailRetryCount`/`broadcastIndex`/`broadcastTotal`）到 `{address}{z.schedule.remote-dispatch-path}`，
+  默认路径 `/remote-executor/run`，刻意避开既有管理面 `/executor/**`；配置 `accessToken` 时带 `X-Access-Token`。
+  执行器侧 `RemoteExecutorController` 同步调用 handler 并返回 `ReturnT` JSON。
+- **失败/重试/超时**：HTTP 非 2xx、远端返回非 200 业务码、超时、不可达均落失败日志并按 `executorFailRetryCount`
+  走既有指数退避重试；超时优先取任务 `executorTimeout`（秒），否则用 `z.schedule.remote-dispatch-timeout-ms`（默认 10s）。
+  远端超时映射 `TIMEOUT(502)`，远端明确 handler 不存在映射 `EXECUTOR_NOT_FOUND(404)`，其余映射 `FAIL(500)`。
 
 **i18n 子系统整体未接线** —— 配 `z.schedule.i18n=en` 没有任何效果，接口文案恒为中文。四条独立实测：
 
@@ -170,7 +180,7 @@ mvn clean install -DskipTests
 
 | 前缀 | 载体 | 键 |
 |------|------|-----|
-| `z.schedule.*` | `@ConfigurationProperties("z.schedule")` → `ScheduleProperties` | `accessToken`（默认空）、`exposeBarePaths=false`（管理面裸路径闸门，见下）、`triggerPoolFastMax=200`、`triggerPoolSlowMax=200`、`triggerPoolSlowThreshold=5000`、`logRetentionDays=30`、`executorTimeout=0`；`i18n=zh_CN` **配了不生效**（见下方「能力边界」） |
+| `z.schedule.*` | `@ConfigurationProperties("z.schedule")` → `ScheduleProperties` | `accessToken`（默认空）、`exposeBarePaths=false`（管理面裸路径闸门，见下）、`triggerPoolFastMax=200`、`triggerPoolSlowMax=200`、`triggerPoolSlowThreshold=5000`、`logRetentionDays=30`、`executorTimeout=0`、`remoteDispatchEnabled=true`（仅显式 `executorAddress` 或无本地 handler 且有活跃注册节点时走远端）、`remoteDispatchPath=/remote-executor/run`、`remoteDispatchConnectTimeoutMs=3000`、`remoteDispatchTimeoutMs=10000`；`i18n=zh_CN` **配了不生效**（见下方「能力边界」） |
 | `z.base.db.schedule.*` | `ModuleDataSourceTemplate` 自建 `dataSourceSchedule` | `host`、`port`、`database`、`username`、`password`、`initial-size`、`min-idle`、`max-active`、`max-wait`、`connect-timeout-millis`、`socket-timeout-millis`、`disabled` |
 
 两个容易踩的点：
@@ -181,8 +191,8 @@ mvn clean install -DskipTests
    admin 的 yml 因此显式给 40，但 starter 默认仍是 20，**嵌入方按自己库容量决定，抬之前先确认 MySQL 侧
    `max_connections` 有余量**。
 2. admin `application.yml` 里那一段 `zschedule.*`（`admin.addresses` / `executor.appname` / `cluster.enabled` …）
-   是从 xxl-job 风格样例抄来的**死配置**，本工程没有任何代码读它，不参与启动；留着只因它记着"远程派发"这个
-   还没实现的意图。别照它配。
+   是从 xxl-job 风格样例抄来的**死配置**，本工程没有任何代码读它，不参与启动。真正生效的远端派发配置是上表的
+   `z.schedule.remoteDispatch*` 以及任务记录上的 `executorAddress`。别照它配。
 
 `z.schedule.accessToken` 不配 ⇒ `TokenAuthFilter` 跳过校验，`/api/schedule/**`（以及 `/dashboard`、`/actuator`）
 对网络内任何人敞开，只打一条 warn。生产必须配，且**只经环境变量注入**。
@@ -271,9 +281,11 @@ Controller 上没有 `/api/xxx` 这种统一服务前缀，实际路径是 **con
 | `/joblog` | `JobLogController` | `list`、`get`/`{id}`、`executionLog`、`clear` |
 | `/jobgroup` | `JobGroupController` | `list`、`get`/`{id}`、`add`、`update`、`remove`、`registryNodes` |
 | `/executor` | `ExecutorCallbackController` | `POST beat`/`run`/`kill`/`callback`、`GET log`/`activeCount` |
+| `/remote-executor` | `RemoteExecutorController` | `POST run`（执行器侧接收远端派发，同步返回执行结果；路径避开 `/executor/**`） |
 | `/glue` | `GlueController` | `POST save`、`GET get`/`versions` |
 | `/user` | `UserController` | `list`、`add`、`update`、`remove`、`POST login`/`logout` |
 | `/dashboard`（= `/api/schedule`） | `ScheduleDashboardController` | `""`、`stats`、`scheduleRecords`、`executorLoad`、`successRateTrend` |
+| `/api/schedule-admin` | `ScheduleAdminController` | `GET`/`POST jobs`、`POST jobs/{id}/start`/`stop`/`trigger` |
 | `/actuator/*` | Spring Boot | `health`、`info`，以及显式打开的 `health/liveness`、`health/readiness` |
 
 `accessToken` 来源优先级：请求参数 `accessToken` > 请求头 `X-Access-Token`。

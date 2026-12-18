@@ -61,6 +61,12 @@ public class JobInfo implements Serializable {
     private String executorHandler;
 
     /**
+     * 远端执行器地址（可选，逗号分隔）。配置后该任务按 HTTP 出站派发到指定执行器；
+     * 为空时按 jobGroup 下已心跳注册的活跃执行器地址路由。
+     */
+    private String executorAddress;
+
+    /**
      * 执行器任务参数
      */
     private String executorParam;
@@ -205,6 +211,14 @@ public class JobInfo implements Serializable {
 
     public void setExecutorHandler(String executorHandler) {
         this.executorHandler = executorHandler;
+    }
+
+    public String getExecutorAddress() {
+        return executorAddress;
+    }
+
+    public void setExecutorAddress(String executorAddress) {
+        this.executorAddress = executorAddress;
     }
 
     public String getExecutorParam() {

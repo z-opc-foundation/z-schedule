@@ -180,6 +180,7 @@ public class JobInfoServiceImpl implements JobInfoService {
         if (jobInfo.getExecutorRouteStrategy() != null)
             exist.setExecutorRouteStrategy(jobInfo.getExecutorRouteStrategy());
         if (jobInfo.getExecutorHandler() != null) exist.setExecutorHandler(jobInfo.getExecutorHandler());
+        if (jobInfo.getExecutorAddress() != null) exist.setExecutorAddress(jobInfo.getExecutorAddress());
         if (jobInfo.getExecutorParam() != null) exist.setExecutorParam(jobInfo.getExecutorParam());
         if (jobInfo.getExecutorBlockStrategy() != null)
             exist.setExecutorBlockStrategy(jobInfo.getExecutorBlockStrategy());

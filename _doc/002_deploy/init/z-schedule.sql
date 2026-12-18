@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS `z_schedule_job_info`
     `alarm_email`              varchar(255)  DEFAULT NULL COMMENT '报警邮件',
     `executor_route_strategy`  varchar(64)   DEFAULT NULL COMMENT '路由策略',
     `executor_handler`         varchar(255)  DEFAULT NULL COMMENT '执行器Handler名称',
+    `executor_address`         varchar(255)  DEFAULT NULL COMMENT '远端执行器地址(逗号分隔), 空=按分组路由',
     `executor_param`           varchar(512)  DEFAULT NULL COMMENT '执行参数',
     `executor_block_strategy`  varchar(64)   DEFAULT NULL COMMENT '阻塞策略',
     `executor_timeout`         int           NOT NULL DEFAULT 0 COMMENT '超时时间(秒), 0=不限',

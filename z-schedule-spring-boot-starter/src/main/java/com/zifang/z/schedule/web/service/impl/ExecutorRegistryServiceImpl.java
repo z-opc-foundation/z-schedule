@@ -111,6 +111,27 @@ public class ExecutorRegistryServiceImpl implements ExecutorRegistryService {
                         .ge(JobRegistryDO::getUpdateTime, threshold)));
     }
 
+    @Override
+    @BizMethod(name = "activeAddresses", module = "z-schedule", description = "查询分组下心跳未过期的活跃执行器地址", operation = BizMethod.Operation.QUERY)
+    public List<String> activeAddresses(String appName) {
+        if (appName == null || appName.trim().isEmpty()) {
+            return new java.util.ArrayList<>();
+        }
+        Date threshold = new Date(System.currentTimeMillis() - REGISTRY_EXPIRE_SECONDS * 1000L);
+        List<JobRegistryDO> rows = jobRegistryMapper.selectList(
+                new LambdaQueryWrapper<JobRegistryDO>()
+                        .eq(JobRegistryDO::getRegistryGroup, "EXECUTOR")
+                        .eq(JobRegistryDO::getRegistryKey, appName.trim())
+                        .ge(JobRegistryDO::getUpdateTime, threshold));
+        java.util.LinkedHashSet<String> addresses = new java.util.LinkedHashSet<>();
+        for (JobRegistryDO row : rows) {
+            if (row.getRegistryValue() != null && !row.getRegistryValue().trim().isEmpty()) {
+                addresses.add(row.getRegistryValue().trim());
+            }
+        }
+        return new java.util.ArrayList<>(addresses);
+    }
+
     /**
      * 加载所有分组 + 实时心跳，用于 Dashboard。
      */

@@ -36,6 +36,7 @@ final class DoMapper {
         d.setAlarmEmail(src.getAlarmEmail());
         d.setExecutorRouteStrategy(src.getExecutorRouteStrategy());
         d.setExecutorHandler(src.getExecutorHandler());
+        d.setExecutorAddress(src.getExecutorAddress());
         d.setExecutorParam(src.getExecutorParam());
         d.setExecutorBlockStrategy(src.getExecutorBlockStrategy());
         d.setExecutorTimeout(src.getExecutorTimeout());
@@ -67,6 +68,7 @@ final class DoMapper {
         j.setAlarmEmail(d.getAlarmEmail());
         j.setExecutorRouteStrategy(d.getExecutorRouteStrategy());
         j.setExecutorHandler(d.getExecutorHandler());
+        j.setExecutorAddress(d.getExecutorAddress());
         j.setExecutorParam(d.getExecutorParam());
         j.setExecutorBlockStrategy(d.getExecutorBlockStrategy());
         j.setExecutorTimeout(d.getExecutorTimeout() == null ? 0 : d.getExecutorTimeout());
@@ -104,6 +106,7 @@ final class DoMapper {
         d.setJobId(src.getJobId());
         d.setExecutorAddress(src.getExecutorAddress());
         d.setExecutorHandler(src.getExecutorHandler());
+        d.setExecutorAddress(src.getExecutorAddress());
         d.setExecutorParam(src.getExecutorParam());
         d.setExecutorShardingParam(src.getExecutorShardingParam());
         d.setExecutorFailRetryCount(src.getExecutorFailRetryCount());

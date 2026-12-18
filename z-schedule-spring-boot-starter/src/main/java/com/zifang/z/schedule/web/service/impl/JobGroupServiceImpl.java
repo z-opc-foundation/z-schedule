@@ -62,13 +62,11 @@ public class JobGroupServiceImpl implements JobGroupService {
     private JobRegistryMapper jobRegistryMapper;
 
     /**
-     * 按策略从分组的执行器地址里选一个。
+     * 按策略从执行器地址里选一个。
      * <p>
-     * <b>本版本没有任何生产调用方</b>：派发全部发生在 {@code JobTriggerServiceImpl} 里，
-     * 它只从当前 JVM 的 {@code ApplicationContext} 取 bean，从不按地址出站调用
-     * （全仓无 HTTP 客户端），所以任务上的 {@code executorRouteStrategy} 不影响"谁执行"。
-     * 地址列表的入库链路是通的（{@code /executor/beat} → {@link #register} → {@code addressList}），
-     * 缺的是出站那一半。改动这里之前先读 {@code _doc/005_testing/e2e/README.md} 的"路由策略"一节。
+     * {@code JobTriggerServiceImpl} 的远端 HTTP 派发路径通过本方法让 {@code executorRouteStrategy}
+     * 真正参与选择目标节点（{@code SHARDING_BROADCAST} 返回逗号连接的地址列表，由调用方拆分广播）。
+     * 本地 handler 路径不经过路由；修改路由语义时需同时兼顾两条路径的兼容性。
      */
     public static String route(String strategy, List<String> addresses, int jobId) {
         if (addresses == null || addresses.isEmpty()) {

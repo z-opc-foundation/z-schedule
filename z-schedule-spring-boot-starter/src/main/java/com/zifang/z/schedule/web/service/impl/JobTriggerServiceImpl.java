@@ -2,15 +2,21 @@ package com.zifang.z.schedule.web.service.impl;
 
 import com.zifang.z.meta.api.annotation.BizMethod;
 import com.zifang.z.schedule.core.config.ScheduleProperties;
+import com.zifang.z.schedule.core.enums.ExecutorRouteStrategyEnum;
 import com.zifang.z.schedule.core.enums.TriggerCodeEnum;
 import com.zifang.z.schedule.core.enums.TriggerTypeEnum;
+import com.zifang.z.schedule.core.model.JobGroup;
 import com.zifang.z.schedule.core.model.JobInfo;
 import com.zifang.z.schedule.core.model.JobLog;
 import com.zifang.z.schedule.core.model.ReturnT;
 import com.zifang.z.schedule.core.param.TriggerParam;
 import com.zifang.z.schedule.web.cluster.JobScheduleEngine;
 import com.zifang.z.schedule.web.cluster.LeaderElector;
+import com.zifang.z.schedule.web.remote.RemoteExecutorClient;
+import com.zifang.z.schedule.web.remote.RemoteExecutorException;
 import com.zifang.z.schedule.web.service.AlarmService;
+import com.zifang.z.schedule.web.service.ExecutorRegistryService;
+import com.zifang.z.schedule.web.service.JobGroupService;
 import com.zifang.z.schedule.web.service.JobInfoService;
 import com.zifang.z.schedule.web.service.JobLogService;
 import com.zifang.z.schedule.web.service.JobTriggerService;
@@ -26,7 +32,10 @@ import org.springframework.stereotype.Service;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -61,6 +70,15 @@ public class JobTriggerServiceImpl implements JobTriggerService {
     private LeaderElector leaderElector;
     @Resource
     private ScheduleProperties scheduleProperties;
+    @Resource
+    @org.springframework.context.annotation.Lazy
+    private JobGroupService jobGroupService;
+    @Resource
+    @org.springframework.context.annotation.Lazy
+    private ExecutorRegistryService executorRegistryService;
+
+    /** 远端执行器出站客户端（无状态，可直接 new；测试也可注入替身）。 */
+    private RemoteExecutorClient remoteExecutorClient = new RemoteExecutorClient();
 
     /**
      * 调度引擎（独立线程池 + 时间轮）
@@ -190,6 +208,11 @@ public class JobTriggerServiceImpl implements JobTriggerService {
         int retryCount = configuredRetries == null || configuredRetries < 0 ? 0 : configuredRetries;
         int maxAttempts = retryCount + 1;
         long logId = 0L;
+        String handler = jobInfo.getExecutorHandler();
+        boolean handlerSpecified = handler != null && !handler.trim().isEmpty();
+        boolean localHandlerAvailable = handlerSpecified && hasLocalHandler(handler);
+        boolean remoteDispatch = handlerSpecified
+                && shouldUseRemoteDispatch(jobInfo, localHandlerAvailable);
 
         try {
             for (int attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -212,15 +235,21 @@ public class JobTriggerServiceImpl implements JobTriggerService {
                 registerRunning(logId);
                 long start = System.currentTimeMillis();
                 try {
-                    String handler = jobInfo.getExecutorHandler();
-                    if (handler == null || handler.trim().isEmpty()) {
+                    if (!handlerSpecified) {
                         finishFailure(jobInfo, log, "未指定 executorHandler", TriggerCodeEnum.INVALID_PARAM.getCode());
                         return; // 配置错误不重试
                     }
-                    executeHandler(handler, jobInfo, logId);
+                    if (remoteDispatch) {
+                        executeRemoteDispatch(jobInfo, log, logId);
+                    } else {
+                        executeHandler(handler, jobInfo, logId);
+                    }
                     long costMs = System.currentTimeMillis() - start;
                     log.setHandleCode(ReturnT.SUCCESS_CODE);
-                    log.setHandleMsg("执行成功,耗时 " + costMs + "ms" + (isRetry ? " (" + logLabel + ")" : ""));
+                    String where = log.getExecutorAddress() == null || log.getExecutorAddress().trim().isEmpty()
+                            ? "" : " @ " + log.getExecutorAddress();
+                    log.setHandleMsg("执行成功,耗时 " + costMs + "ms" + where
+                            + (isRetry ? " (" + logLabel + ")" : ""));
                     log.setHandleTime(new Date());
                     jobLogService.update(log);
 
@@ -236,8 +265,7 @@ public class JobTriggerServiceImpl implements JobTriggerService {
                 } catch (Throwable e) {
                     logger.error("Job execution failed, jobId={}, attempt={}/{}",
                             jobInfo.getId(), attempt, maxAttempts, e);
-                    TriggerCodeEnum code = e instanceof ExecutorNotFoundException
-                            ? TriggerCodeEnum.EXECUTOR_NOT_FOUND : TriggerCodeEnum.FAIL;
+                    TriggerCodeEnum code = codeOfFailure(e);
                     finishFailure(jobInfo, log,
                             "执行失败" + (isRetry ? " (" + logLabel + ")" : "") + ": " + describe(e),
                             code.getCode());
@@ -257,6 +285,219 @@ public class JobTriggerServiceImpl implements JobTriggerService {
                 engine.completeJob(jobInfo.getId());
             }
         }
+    }
+
+    /**
+     * 是否走远端 HTTP 派发：
+     * <ol>
+     *   <li>属性开关关闭 ⇒ 永不远端；</li>
+     *   <li>任务显式配置了 executorAddress ⇒ 远端（地址列表即配置值）；</li>
+     *   <li>否则仅当本 JVM 没有可用的本地 handler 且 jobGroup 下存在心跳活跃的注册执行器时走远端；</li>
+     *   <li>其余情况保持原有本地 handler 派发，向后兼容。</li>
+     * </ol>
+     */
+    private boolean shouldUseRemoteDispatch(JobInfo jobInfo, boolean localHandlerAvailable) {
+        if (scheduleProperties != null && !scheduleProperties.isRemoteDispatchEnabled()) {
+            return false;
+        }
+        if (hasText(jobInfo.getExecutorAddress())) {
+            return true;
+        }
+        if (localHandlerAvailable) {
+            return false;
+        }
+        return !resolveRegisteredAddresses(jobInfo).isEmpty();
+    }
+
+    private TriggerCodeEnum codeOfFailure(Throwable e) {
+        if (e instanceof ExecutorNotFoundException) {
+            return TriggerCodeEnum.EXECUTOR_NOT_FOUND;
+        }
+        if (e instanceof RemoteDispatchNotLeaderException) {
+            return TriggerCodeEnum.EXECUTOR_BLOCKED;
+        }
+        if (e instanceof RemoteExecutorException) {
+            RemoteExecutorException.Kind kind = ((RemoteExecutorException) e).getKind();
+            if (kind == RemoteExecutorException.Kind.TIMEOUT) {
+                return TriggerCodeEnum.TIMEOUT;
+            }
+            if (kind == RemoteExecutorException.Kind.NOT_FOUND) {
+                return TriggerCodeEnum.EXECUTOR_NOT_FOUND;
+            }
+            return TriggerCodeEnum.FAIL;
+        }
+        return TriggerCodeEnum.FAIL;
+    }
+
+    private boolean hasLocalHandler(String handler) {
+        if (applicationContext == null || handler == null) {
+            return false;
+        }
+        try {
+            return applicationContext.containsBean(handler);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private List<String> resolveAvailableAddresses(JobInfo jobInfo) {
+        if (hasText(jobInfo.getExecutorAddress())) {
+            return splitAddresses(jobInfo.getExecutorAddress());
+        }
+        return resolveRegisteredAddresses(jobInfo);
+    }
+
+    /**
+     * 复用执行器心跳注册表：按 jobGroup → appName，只取 90 秒内有过心跳的活跃节点
+     * （失联剔除口径来自 {@link ExecutorRegistryService#activeAddresses(String)}）。
+     */
+    private List<String> resolveRegisteredAddresses(JobInfo jobInfo) {
+        if (jobGroupService == null || executorRegistryService == null) {
+            return Collections.emptyList();
+        }
+        if (jobInfo.getJobGroup() <= 0) {
+            return Collections.emptyList();
+        }
+        JobGroup group;
+        try {
+            group = jobGroupService.getById(jobInfo.getJobGroup());
+        } catch (RuntimeException e) {
+            logger.warn("Resolve executor group failed, jobGroup={}: {}", jobInfo.getJobGroup(), e.toString());
+            return Collections.emptyList();
+        }
+        if (group == null || !hasText(group.getAppName())) {
+            return Collections.emptyList();
+        }
+        List<String> active;
+        try {
+            active = executorRegistryService.activeAddresses(group.getAppName());
+        } catch (RuntimeException e) {
+            logger.warn("Query active executors failed, appName={}: {}", group.getAppName(), e.toString());
+            return Collections.emptyList();
+        }
+        if (active == null || active.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<String> out = new ArrayList<String>();
+        for (String address : active) {
+            if (hasText(address) && !out.contains(address.trim())) {
+                out.add(address.trim());
+            }
+        }
+        return out;
+    }
+
+    private void executeRemoteDispatch(JobInfo jobInfo, JobLog log, long logId) {
+        if (leaderElector != null && !leaderElector.isLeader()) {
+            throw new RemoteDispatchNotLeaderException("非 Leader 节点，不执行远端派发");
+        }
+        List<String> addresses = resolveAvailableAddresses(jobInfo);
+        if (addresses.isEmpty()) {
+            throw new ExecutorNotFoundException("未找到可用的远端执行器");
+        }
+        String strategy = jobInfo.getExecutorRouteStrategy();
+        String path = scheduleProperties == null ? null : scheduleProperties.getRemoteDispatchPath();
+        int connectTimeoutMs = scheduleProperties == null ? 0 : scheduleProperties.getRemoteDispatchConnectTimeoutMs();
+        int readTimeoutMs = resolveRemoteReadTimeoutMs(jobInfo);
+        if (connectTimeoutMs <= 0) {
+            connectTimeoutMs = 3000;
+        }
+        if (readTimeoutMs > 0 && connectTimeoutMs > readTimeoutMs) {
+            connectTimeoutMs = readTimeoutMs;
+        }
+        String accessToken = scheduleProperties == null ? null : scheduleProperties.getAccessToken();
+
+        if (ExecutorRouteStrategyEnum.SHARDING_BROADCAST.getCode().equals(strategy)) {
+            String routed = JobGroupServiceImpl.route(strategy, addresses, jobInfo.getId());
+            List<String> targets = splitAddresses(routed);
+            if (targets.isEmpty()) {
+                targets = addresses;
+            }
+            RemoteExecutorException lastFailure = null;
+            String lastSuccess = null;
+            for (int i = 0; i < targets.size(); i++) {
+                String target = targets.get(i);
+                TriggerParam param = buildTriggerParam(jobInfo, logId);
+                param.setBroadcastIndex(i);
+                param.setBroadcastTotal(targets.size());
+                try {
+                    remoteExecutorClient.dispatch(target, path, param, connectTimeoutMs, readTimeoutMs, accessToken);
+                    lastSuccess = target;
+                } catch (RemoteExecutorException e) {
+                    lastFailure = e;
+                }
+            }
+            if (lastFailure != null) {
+                log.setExecutorAddress(lastFailure.getAddress());
+                throw lastFailure;
+            }
+            log.setExecutorAddress(lastSuccess);
+            return;
+        }
+
+        String routed = JobGroupServiceImpl.route(strategy, addresses, jobInfo.getId());
+        if (!hasText(routed)) {
+            routed = addresses.get(0);
+        }
+        List<String> targets = new ArrayList<String>();
+        if (ExecutorRouteStrategyEnum.FAILOVER.getCode().equals(strategy)) {
+            // 故障转移：从 router 选中的那个开始，失败后再依次尝试其余节点
+            targets.add(routed.trim());
+            for (String address : addresses) {
+                if (!address.equals(routed.trim()) && !targets.contains(address)) {
+                    targets.add(address);
+                }
+            }
+        } else {
+            targets.add(routed.trim());
+        }
+
+        RemoteExecutorException lastFailure = null;
+        for (String target : targets) {
+            TriggerParam param = buildTriggerParam(jobInfo, logId);
+            try {
+                remoteExecutorClient.dispatch(target, path, param, connectTimeoutMs, readTimeoutMs, accessToken);
+                log.setExecutorAddress(target);
+                return;
+            } catch (RemoteExecutorException e) {
+                lastFailure = e;
+                logger.warn("Remote dispatch failed, jobId={}, address={}: {}",
+                        jobInfo.getId(), target, e.getMessage());
+            }
+        }
+        if (lastFailure != null) {
+            log.setExecutorAddress(lastFailure.getAddress());
+            throw lastFailure;
+        }
+        throw new ExecutorNotFoundException("远端执行器派发失败: 无可用地址");
+    }
+
+    /** 任务级 executorTimeout(秒) 优先；未配置时用 z.schedule.remote-dispatch-timeout-ms。 */
+    private int resolveRemoteReadTimeoutMs(JobInfo jobInfo) {
+        Integer jobTimeoutSec = jobInfo.getExecutorTimeout();
+        if (jobTimeoutSec != null && jobTimeoutSec > 0) {
+            return jobTimeoutSec * 1000;
+        }
+        int configured = scheduleProperties == null ? 0 : scheduleProperties.getRemoteDispatchTimeoutMs();
+        return configured > 0 ? configured : 10000;
+    }
+
+    private static List<String> splitAddresses(String raw) {
+        if (!hasText(raw)) {
+            return Collections.emptyList();
+        }
+        List<String> out = new ArrayList<String>();
+        for (String part : raw.split(",")) {
+            String trimmed = part.trim();
+            if (!trimmed.isEmpty() && !out.contains(trimmed)) {
+                out.add(trimmed);
+            }
+        }
+        return out;
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.trim().isEmpty();
     }
 
     private void finishFailure(JobInfo jobInfo, JobLog log, String message, int code) {
@@ -396,6 +637,13 @@ public class JobTriggerServiceImpl implements JobTriggerService {
     /** handler bean 缺失，与"业务执行异常"区分开，便于日志里落到 EXECUTOR_NOT_FOUND。 */
     static class ExecutorNotFoundException extends RuntimeException {
         ExecutorNotFoundException(String message) {
+            super(message);
+        }
+    }
+
+    /** 非 Leader 节点不允许做远端派发（集群内只有 Leader 负责出站分发）。 */
+    static class RemoteDispatchNotLeaderException extends RuntimeException {
+        RemoteDispatchNotLeaderException(String message) {
             super(message);
         }
     }

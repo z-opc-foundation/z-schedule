@@ -66,6 +66,31 @@ public class ScheduleProperties {
      */
     private int executorTimeout = 0;
 
+    // ---- 远端执行器派发（HTTP 出站） ----
+
+    /**
+     * 是否启用远端执行器 HTTP 派发。默认 true，但只有在任务显式配置了 executorAddress，
+     * 或者本 JVM 没有可用的本地 handler 且该任务分组存在心跳活跃的远端执行器时才会走远端；
+     * 本地 handler 可用的任务保持原有的进程内执行路径，保证向后兼容。
+     */
+    private boolean remoteDispatchEnabled = true;
+
+    /**
+     * 远端执行器接收端点的路径（追加在执行器地址之后）。
+     * 刻意不放在管理面的 /executor/** 下，避免与调度中心的 /executor/run、/executor/callback 冲突。
+     */
+    private String remoteDispatchPath = "/remote-executor/run";
+
+    /**
+     * 远端派发连接超时（毫秒）
+     */
+    private int remoteDispatchConnectTimeoutMs = 3000;
+
+    /**
+     * 远端派发默认读取/执行超时（毫秒）。任务配置了 executorTimeout(秒) 时以任务配置为准。
+     */
+    private int remoteDispatchTimeoutMs = 10000;
+
     // ---- 国际化 ----
 
     /**
@@ -127,6 +152,38 @@ public class ScheduleProperties {
 
     public void setExecutorTimeout(int executorTimeout) {
         this.executorTimeout = executorTimeout;
+    }
+
+    public boolean isRemoteDispatchEnabled() {
+        return remoteDispatchEnabled;
+    }
+
+    public void setRemoteDispatchEnabled(boolean remoteDispatchEnabled) {
+        this.remoteDispatchEnabled = remoteDispatchEnabled;
+    }
+
+    public String getRemoteDispatchPath() {
+        return remoteDispatchPath;
+    }
+
+    public void setRemoteDispatchPath(String remoteDispatchPath) {
+        this.remoteDispatchPath = remoteDispatchPath;
+    }
+
+    public int getRemoteDispatchConnectTimeoutMs() {
+        return remoteDispatchConnectTimeoutMs;
+    }
+
+    public void setRemoteDispatchConnectTimeoutMs(int remoteDispatchConnectTimeoutMs) {
+        this.remoteDispatchConnectTimeoutMs = remoteDispatchConnectTimeoutMs;
+    }
+
+    public int getRemoteDispatchTimeoutMs() {
+        return remoteDispatchTimeoutMs;
+    }
+
+    public void setRemoteDispatchTimeoutMs(int remoteDispatchTimeoutMs) {
+        this.remoteDispatchTimeoutMs = remoteDispatchTimeoutMs;
     }
 
     public String getI18n() {

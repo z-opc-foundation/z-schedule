@@ -36,6 +36,8 @@ public class JobInfoDO {
     private String executorRouteStrategy;
     @BizField(name = "执行器Handler名称", type = BizField.FieldType.STRING)
     private String executorHandler;
+    @BizField(name = "远端执行器地址(逗号分隔)", type = BizField.FieldType.STRING)
+    private String executorAddress;
     @BizField(name = "执行参数", type = BizField.FieldType.STRING)
     private String executorParam;
     @BizField(name = "阻塞策略", type = BizField.FieldType.STRING)
@@ -146,6 +148,14 @@ public class JobInfoDO {
 
     public void setExecutorHandler(String executorHandler) {
         this.executorHandler = executorHandler;
+    }
+
+    public String getExecutorAddress() {
+        return executorAddress;
+    }
+
+    public void setExecutorAddress(String executorAddress) {
+        this.executorAddress = executorAddress;
     }
 
     public String getExecutorParam() {
