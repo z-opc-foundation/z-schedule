@@ -45,7 +45,7 @@ public class CronExpressionTest {
             new CronExpression("0 0 12 * *");
             fail("Expected ParseException for 5-field cron");
         } catch (ParseException e) {
-            assertTrue(e.getMessage().contains("expected 6 or 7 fields"));
+            assertTrue(e.getMessage().contains("6 或 7 段"));
         }
     }
 

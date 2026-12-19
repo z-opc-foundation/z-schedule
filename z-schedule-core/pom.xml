@@ -66,5 +66,9 @@
             <groupId>io.github.yuku123</groupId>
             <artifactId>z-util-core</artifactId>
         </dependency>
+        <dependency>
+            <groupId>io.github.yuku123</groupId>
+            <artifactId>z-util-cron</artifactId>
+        </dependency>
     </dependencies>
 </project>

@@ -126,6 +126,16 @@ public class CronExpressionSemanticsTest {
     }
 
     @Test
+    public void 远期年份字段不被搜索窗口截断() throws ParseException {
+        CronExpression cron = new CronExpression("0 0 0 1 1 ? 2035");
+        Date next = cron.getNextValidTimeAfter(BASE);
+        assertNotNull(next);
+        assertEquals(2035, yearOf(next));
+        assertEquals(Calendar.JANUARY, monthOf(next));
+        assertEquals(1, dayOfMonthOf(next));
+    }
+
+    @Test
     public void 没有未来触发时间的表达式返回null() throws ParseException {
         CronExpression past = new CronExpression("0 0 0 1 1 ? 2020");
         assertNull(past.getNextValidTimeAfter(BASE));
@@ -161,11 +171,11 @@ public class CronExpressionSemanticsTest {
         assertParseFails("0 0 0 1W * ?", "W");
         assertParseFails("0 0 0 ? * 6#3", "#");
         assertParseFails("0 0 12 * * ?", null);          // 合法，不能抛
-        assertParseFails("0 0 12 * 13 ?", "month");       // 越界
-        assertParseFails("0 0 12 ? * 8", "day-of-week");   // 越界
-        assertParseFails("0 0 12 1,,2 * ?", "empty value");
+        assertParseFails("0 0 12 * 13 ?", "月");            // 越界
+        assertParseFails("0 0 12 ? * 8", "周");             // 越界
+        assertParseFails("0 0 12 1,,2 * ?", "空项");
         assertParseFails("0 0 12 1-? * *", "?");
-        assertParseFails("0 60 12 * * ?", "minute");       // 分钟上界 59
+        assertParseFails("0 60 12 * * ?", "分");            // 分钟上界 59
     }
 
     @Test
@@ -174,7 +184,7 @@ public class CronExpressionSemanticsTest {
             new CronExpression("0 12 * * ?");
             fail("5-field expression must be rejected");
         } catch (ParseException e) {
-            assertTrue(e.getMessage(), e.getMessage().contains("expected 6 or 7 fields"));
+            assertTrue(e.getMessage(), e.getMessage().contains("6 或 7 段"));
         }
     }
 
