@@ -214,7 +214,7 @@ public class ZMsgAlarmService implements AlarmService {
     }
 
     static String buildSubject(JobInfo job, JobLog alarmLog) {
-        String name = job.getJobDesc() == null ? "" : job.getJobDesc().trim();
+        String name = StringUtil.trimToEmpty(job.getJobDesc());
         StringBuilder sb = new StringBuilder("[z-schedule] 任务执行失败 jobId=").append(job.getId());
         if (!name.isEmpty()) {
             sb.append(" (").append(name).append(')');
