@@ -1,6 +1,7 @@
 package com.zifang.z.schedule.web.remote;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.zifang.util.core.lang.StringUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zifang.z.schedule.core.param.TriggerParam;
 
@@ -110,7 +111,7 @@ public class RemoteExecutorClient {
     }
 
     private Result parseResponse(String endpoint, String body) {
-        String trimmed = body == null ? "" : body.trim();
+        String trimmed = StringUtil.trimToEmpty(body);
         if (trimmed.isEmpty()) {
             return new Result(200, "ok");
         }

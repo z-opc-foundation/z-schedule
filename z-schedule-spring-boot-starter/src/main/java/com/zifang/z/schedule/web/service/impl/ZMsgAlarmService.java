@@ -195,7 +195,7 @@ public class ZMsgAlarmService implements AlarmService {
         if (status < 200 || status >= 300) {
             return false;
         }
-        String trimmed = responseBody == null ? "" : responseBody.trim();
+        String trimmed = StringUtil.trimToEmpty(responseBody);
         if (trimmed.isEmpty() || !trimmed.startsWith("{")) {
             return false;
         }
@@ -251,7 +251,7 @@ public class ZMsgAlarmService implements AlarmService {
             return out;
         }
         for (String part : raw.split(",")) {
-            String trimmed = part == null ? "" : part.trim();
+            String trimmed = StringUtil.trimToEmpty(part);
             if (!trimmed.isEmpty() && !out.contains(trimmed)) {
                 out.add(trimmed);
             }
@@ -271,7 +271,7 @@ public class ZMsgAlarmService implements AlarmService {
     }
 
     static String normalizeBase(String raw) {
-        String base = raw == null ? "" : raw.trim();
+        String base = StringUtil.trimToEmpty(raw);
         if (base.isEmpty()) {
             return "";
         }
@@ -285,7 +285,7 @@ public class ZMsgAlarmService implements AlarmService {
     }
 
     static String normalizePath(String raw) {
-        String p = raw == null ? "" : raw.trim();
+        String p = StringUtil.trimToEmpty(raw);
         if (p.isEmpty()) {
             return DEFAULT_PATH;
         }
