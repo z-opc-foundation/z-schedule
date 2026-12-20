@@ -98,6 +98,154 @@ public class ScheduleProperties {
      */
     private String i18n = "zh_CN";
 
+    // ---- 告警通道（z-msg 出站 HTTP） ----
+
+    /**
+     * 告警配置（默认不启用任何外部通道，由 {@code ZScheduleAutoConfiguration} 读取）。
+     */
+    private AlarmProperties alarm = new AlarmProperties();
+
+    /**
+     * 告警配置载体：{@code z.schedule.alarm.*}。
+     */
+    public static class AlarmProperties {
+
+        private ZMsgAlarmProperties zmsg = new ZMsgAlarmProperties();
+
+        public ZMsgAlarmProperties getZmsg() {
+            return zmsg;
+        }
+
+        public void setZmsg(ZMsgAlarmProperties zmsg) {
+            this.zmsg = zmsg;
+        }
+    }
+
+    /**
+     * z-msg 告警通道配置：{@code z.schedule.alarm.zmsg.*}。
+     *
+     * <p>默认 {@code enabled=false}：不配置就保持内置兜底（只记账不发消息）。
+     * 启用时必须同时配齐 {@code base-url} 与 {@code api-key}（作为 {@code X-Api-Key} 请求头发给
+     * z-msg），缺任何一项都退回内置兜底，避免半配置状态下把告警记成已发送。
+     *
+     * <p>凭据（{@code api-key}）只进请求头，<b>不得出现在任何日志里</b>；建议经环境变量注入。
+     */
+    public static class ZMsgAlarmProperties {
+
+        /**
+         * 是否启用 z-msg HTTP 告警通道（默认 false）。
+         */
+        private boolean enabled = false;
+
+        /**
+         * z-msg 服务 base URL，例如 {@code http://z-msg.z-msg.svc:8888}。没写协议时按 http:// 处理。
+         */
+        private String baseUrl = "";
+
+        /**
+         * 调用 z-msg 的客户端 AK 明文，作为 {@code X-Api-Key} 请求头（z-msg 库里只存摘要）。
+         */
+        private String apiKey = "";
+
+        /**
+         * 直发端点路径，默认 {@code /api/msg/send}。机器对机器且宿主已豁免 SSO 闸门时
+         * 可改成 {@code /api/msg/open/send}（该端点只认 AK）。
+         */
+        private String path = "/api/msg/send";
+
+        /**
+         * 投递通道，默认 EMAIL（告警邮箱走 z-msg 的邮件通道）。
+         */
+        private String channel = "EMAIL";
+
+        /**
+         * 归档用的业务类型，默认 SCHEDULE_ALARM。
+         */
+        private String bizType = "SCHEDULE_ALARM";
+
+        /**
+         * 连接超时（毫秒）。
+         */
+        private int connectTimeoutMs = 3000;
+
+        /**
+         * 读取超时（毫秒）。
+         */
+        private int readTimeoutMs = 10000;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public String getBaseUrl() {
+            return baseUrl;
+        }
+
+        public void setBaseUrl(String baseUrl) {
+            this.baseUrl = baseUrl;
+        }
+
+        public String getApiKey() {
+            return apiKey;
+        }
+
+        public void setApiKey(String apiKey) {
+            this.apiKey = apiKey;
+        }
+
+        public String getPath() {
+            return path;
+        }
+
+        public void setPath(String path) {
+            this.path = path;
+        }
+
+        public String getChannel() {
+            return channel;
+        }
+
+        public void setChannel(String channel) {
+            this.channel = channel;
+        }
+
+        public String getBizType() {
+            return bizType;
+        }
+
+        public void setBizType(String bizType) {
+            this.bizType = bizType;
+        }
+
+        public int getConnectTimeoutMs() {
+            return connectTimeoutMs;
+        }
+
+        public void setConnectTimeoutMs(int connectTimeoutMs) {
+            this.connectTimeoutMs = connectTimeoutMs;
+        }
+
+        public int getReadTimeoutMs() {
+            return readTimeoutMs;
+        }
+
+        public void setReadTimeoutMs(int readTimeoutMs) {
+            this.readTimeoutMs = readTimeoutMs;
+        }
+    }
+
+    public AlarmProperties getAlarm() {
+        return alarm;
+    }
+
+    public void setAlarm(AlarmProperties alarm) {
+        this.alarm = alarm;
+    }
+
     public String getAccessToken() {
         return accessToken;
     }

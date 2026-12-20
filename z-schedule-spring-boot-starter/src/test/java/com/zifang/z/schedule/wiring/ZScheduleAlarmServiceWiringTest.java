@@ -10,6 +10,10 @@ import com.zifang.z.schedule.core.model.JobLog;
 import com.zifang.z.schedule.web.service.AlarmService;
 import com.zifang.z.schedule.web.service.JobTriggerService;
 import com.zifang.z.schedule.web.service.impl.DefaultAlarmService;
+import com.zifang.z.schedule.web.service.impl.ZMsgAlarmService;
+import org.springframework.core.env.MapPropertySource;
+import java.util.HashMap;
+import java.util.Map;
 import org.junit.After;
 import org.junit.Test;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
@@ -121,6 +125,56 @@ public class ZScheduleAlarmServiceWiringTest {
                 registry.getBeanNamesForType(JobTriggerService.class, true, false).length >= 1);
         assertEquals("DefaultAlarmService 一旦被挂上组件注解，@ComponentScan 会抢在条件判定前注册它",
                 0, registry.getBeanNamesForType(DefaultAlarmService.class, true, false).length);
+    }
+
+    /** 配置了 z.schedule.alarm.zmsg.* 且必填项齐全时，自动装配必须切到 z-msg 实现，bean 名仍是 alarmService。 */
+    @Test
+    public void 配置齐全时装配zmsg告警实现() {
+        bootWithProps(ZScheduleAutoConfiguration.AlarmServiceConfiguration.class, zmsgProps(true));
+
+        String[] names = context.getBeanNamesForType(AlarmService.class);
+        assertEquals("AlarmService 应当恰好一个候选，实际=" + Arrays.toString(names), 1, names.length);
+        assertEquals("alarmService", names[0]);
+        assertSame(ZMsgAlarmService.class, context.getBean(AlarmService.class).getClass());
+    }
+
+    /** 只开 enabled 但缺 base-url / api-key：必须退回兜底，不能拿半截配置去发（也避免误报成功）。 */
+    @Test
+    public void 配置不完整时退回内置兜底() {
+        Map<String, Object> onlyFlag = new HashMap<String, Object>();
+        onlyFlag.put("z.schedule.alarm.zmsg.enabled", "true");
+        onlyFlag.put("z.schedule.alarm.zmsg.base-url", "http://127.0.0.1:1");
+        bootWithProps(ZScheduleAutoConfiguration.AlarmServiceConfiguration.class, onlyFlag);
+
+        assertSame(DefaultAlarmService.class, context.getBean(AlarmService.class).getClass());
+    }
+
+    /** 没配 z.schedule.alarm.zmsg.* 时兜底行为保持不变。 */
+    @Test
+    public void 未配置时仍为内置兜底() {
+        bootWithProps(ZScheduleAutoConfiguration.AlarmServiceConfiguration.class, new HashMap<String, Object>());
+
+        assertSame(DefaultAlarmService.class, context.getBean(AlarmService.class).getClass());
+    }
+
+    private void bootWithProps(Class<?> config, Map<String, Object> props) {
+        context = new AnnotationConfigApplicationContext();
+        if (!props.isEmpty()) {
+            context.getEnvironment().getPropertySources()
+                    .addFirst(new MapPropertySource("test-props", props));
+        }
+        context.register(config);
+        context.refresh();
+    }
+
+    private static Map<String, Object> zmsgProps(boolean withCredentials) {
+        Map<String, Object> props = new HashMap<String, Object>();
+        props.put("z.schedule.alarm.zmsg.enabled", "true");
+        props.put("z.schedule.alarm.zmsg.base-url", "http://127.0.0.1:1");
+        if (withCredentials) {
+            props.put("z.schedule.alarm.zmsg.api-key", "ak-test");
+        }
+        return props;
     }
 
     /** 模拟宿主：注册一个自己的告警实现。 */

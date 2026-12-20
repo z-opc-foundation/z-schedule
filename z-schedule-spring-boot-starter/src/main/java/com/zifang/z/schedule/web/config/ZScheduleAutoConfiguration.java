@@ -9,6 +9,7 @@ import com.zifang.z.schedule.web.auth.LoginSessionStore;
 import com.zifang.z.schedule.web.filter.TokenAuthFilter;
 import com.zifang.z.schedule.web.service.AlarmService;
 import com.zifang.z.schedule.web.service.impl.DefaultAlarmService;
+import com.zifang.z.schedule.web.service.impl.ZMsgAlarmService;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -98,8 +99,29 @@ public class ZScheduleAutoConfiguration extends ModuleDataSourceTemplate {
 
         @Bean
         @ConditionalOnMissingBean(AlarmService.class)
-        public AlarmService alarmService() {
+        public AlarmService alarmService(Environment env) {
+            ScheduleProperties.ZMsgAlarmProperties zmsg = bindZMsgAlarmProperties(env);
+            if (zmsg.isEnabled() && hasText(zmsg.getBaseUrl()) && hasText(zmsg.getApiKey())) {
+                return new ZMsgAlarmService(zmsg);
+            }
+            if (zmsg.isEnabled()) {
+                org.apache.logging.log4j.LogManager.getLogger(ZScheduleAutoConfiguration.class)
+                        .warn("[z-schedule] z.schedule.alarm.zmsg.enabled=true 但 base-url 或 api-key 为空，"
+                                + "不启用 z-msg 告警通道，退回内置兜底实现（告警不会真正发出）");
+            }
             return new DefaultAlarmService();
+        }
+
+        private static ScheduleProperties.ZMsgAlarmProperties bindZMsgAlarmProperties(Environment env) {
+            if (env == null) {
+                return new ScheduleProperties.ZMsgAlarmProperties();
+            }
+            return Binder.get(env).bind("z.schedule.alarm.zmsg", ScheduleProperties.ZMsgAlarmProperties.class)
+                    .orElseGet(ScheduleProperties.ZMsgAlarmProperties::new);
+        }
+
+        private static boolean hasText(String s) {
+            return s != null && !s.trim().isEmpty();
         }
     }
 

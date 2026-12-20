@@ -96,9 +96,13 @@
 
 资源包与代码里的文案并**不是 1:1**：`schedule.job.running=请先停止任务` 对应的代码文案是
 `请先停止任务再修改Cron表达式` / `请先停止任务再删除`（多了后缀）；而
-`schedule.alarm.success` / `schedule.alarm.fail` 对应的告警功能本身是桩 ——
-`DefaultAlarmService:69` 的日志就写着「配置了告警邮箱，但内置实现未接入邮件通道」，
-直接置 `alarmStatus=3`。
+`schedule.alarm.success` / `schedule.alarm.fail` 对应的告警功能：
+- 内置兜底 `DefaultAlarmService` 仍是桩（未配外部通道时只置 `alarmStatus=3`）；
+- **已接线 z-msg 邮件通道**（2026-12-20）：配齐 `z.schedule.alarm.zmsg.enabled=true` + `base-url` + `api-key`
+  时装配 `ZMsgAlarmService`（bean 名仍为 `alarmService`），走 `POST {base-url}/api/msg/send`
+  （`X-Api-Key` 请求头，请求体 `channel/receiver/subject/content/biz_type/idempotency_key`）；
+  HTTP 2xx 且 JSON `success=true` 才置 `alarm_status=2`，其余一切情况置 3。
+  见 `ZMsgAlarmServiceTest` 与 `ZScheduleAlarmServiceWiringTest`。
 
 ⇒ 要真接上 i18n，需要先定：语言按配置固定还是按 `Accept-Language` 协商、回退到哪种语言、
 6 条文案以哪一份为准；且改完会动到现有断言（`JobInfoServiceImplH2Test:379`、
