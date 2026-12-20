@@ -2,6 +2,7 @@ package com.zifang.z.schedule.web.service.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zifang.util.core.lang.StringUtil;
 import com.zifang.z.schedule.core.config.ScheduleProperties;
 import com.zifang.z.schedule.core.model.JobInfo;
 import com.zifang.z.schedule.core.model.JobLog;
@@ -72,10 +73,10 @@ public class ZMsgAlarmService implements AlarmService {
     public ZMsgAlarmService(ScheduleProperties.ZMsgAlarmProperties props) {
         ScheduleProperties.ZMsgAlarmProperties p = props == null ? new ScheduleProperties.ZMsgAlarmProperties() : props;
         this.baseUrl = normalizeBase(p.getBaseUrl());
-        this.apiKey = trimToEmpty(p.getApiKey());
+        this.apiKey = StringUtil.trimToEmpty(p.getApiKey());
         this.path = normalizePath(p.getPath());
-        this.channel = trimToEmpty(p.getChannel()).isEmpty() ? DEFAULT_CHANNEL : p.getChannel().trim();
-        this.bizType = trimToEmpty(p.getBizType()).isEmpty() ? DEFAULT_BIZ_TYPE : p.getBizType().trim();
+        this.channel = StringUtil.trimToEmpty(p.getChannel()).isEmpty() ? DEFAULT_CHANNEL : p.getChannel().trim();
+        this.bizType = StringUtil.trimToEmpty(p.getBizType()).isEmpty() ? DEFAULT_BIZ_TYPE : p.getBizType().trim();
         this.connectTimeoutMs = p.getConnectTimeoutMs() > 0 ? p.getConnectTimeoutMs() : DEFAULT_CONNECT_TIMEOUT_MS;
         this.readTimeoutMs = p.getReadTimeoutMs() > 0 ? p.getReadTimeoutMs() : DEFAULT_READ_TIMEOUT_MS;
     }
@@ -226,14 +227,14 @@ public class ZMsgAlarmService implements AlarmService {
         StringBuilder sb = new StringBuilder();
         sb.append("调度任务执行告警\n");
         sb.append("jobId: ").append(job.getId()).append('\n');
-        sb.append("jobName: ").append(nullToEmpty(job.getJobDesc())).append('\n');
+        sb.append("jobName: ").append(StringUtil.nullToEmpty(job.getJobDesc())).append('\n');
         sb.append("jobLogId: ").append(alarmLog.getId()).append('\n');
         sb.append("alarmEmail: ").append(email).append('\n');
-        sb.append("executorHandler: ").append(nullToEmpty(job.getExecutorHandler())).append('\n');
+        sb.append("executorHandler: ").append(StringUtil.nullToEmpty(job.getExecutorHandler())).append('\n');
         sb.append("handleCode: ").append(alarmLog.getHandleCode()).append('\n');
-        sb.append("handleMsg: ").append(nullToEmpty(alarmLog.getHandleMsg())).append('\n');
+        sb.append("handleMsg: ").append(StringUtil.nullToEmpty(alarmLog.getHandleMsg())).append('\n');
         sb.append("triggerCode: ").append(alarmLog.getTriggerCode()).append('\n');
-        sb.append("triggerMsg: ").append(nullToEmpty(alarmLog.getTriggerMsg())).append('\n');
+        sb.append("triggerMsg: ").append(StringUtil.nullToEmpty(alarmLog.getTriggerMsg())).append('\n');
         return sb.toString();
     }
 
@@ -324,13 +325,5 @@ public class ZMsgAlarmService implements AlarmService {
     private static String describe(Throwable e) {
         String message = e.getMessage();
         return message == null || message.isEmpty() ? e.getClass().getSimpleName() : message;
-    }
-
-    private static String trimToEmpty(String s) {
-        return s == null ? "" : s.trim();
-    }
-
-    private static String nullToEmpty(String s) {
-        return s == null ? "" : s;
     }
 }

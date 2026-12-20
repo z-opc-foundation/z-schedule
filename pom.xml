@@ -169,10 +169,13 @@
                    是"顺手换实现"，不是零漂移。 -->
 
             <!-- log4j-bom import 已随 2026-10-30 Java17/SB3 火车摘除：parent z-boot-parent:1.2.4 DM 统一 log4j2 2.25.4 族（本仓 2.17.2 直钉一并退役） -->
+            <!-- 1.2.14 → 1.2.18（三件同抬，parser-json/dsl-kernel 必须随 core 同版本）：
+                 ZMsgAlarmService 的 trimToEmpty/nullToEmpty 私有包装收口到 StringUtil，
+                 两方法 1.2.15 才有。cron 保持 1.2.15 不动。 -->
             <dependency>
                 <groupId>io.github.yuku123</groupId>
                 <artifactId>z-util-core</artifactId>
-                <version>1.2.14</version>
+                <version>1.2.18</version>
             </dependency>
             <dependency>
                 <groupId>io.github.yuku123</groupId>
@@ -182,12 +185,12 @@
             <dependency>
                 <groupId>io.github.yuku123</groupId>
                 <artifactId>z-util-parser-json</artifactId>
-                <version>1.2.14</version>
+                <version>1.2.18</version>
             </dependency>
             <dependency>
                 <groupId>io.github.yuku123</groupId>
                 <artifactId>z-util-dsl-kernel</artifactId>
-                <version>1.2.14</version>
+                <version>1.2.18</version>
             </dependency>
             <dependency>
                 <groupId>io.github.yuku123</groupId>
