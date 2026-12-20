@@ -1,6 +1,7 @@
 package com.zifang.z.schedule.web.service.impl;
 
 import com.zifang.z.schedule.core.model.JobInfo;
+import com.zifang.util.core.lang.StringUtil;
 import com.zifang.z.schedule.core.model.JobLog;
 import com.zifang.z.schedule.web.service.AlarmService;
 import org.apache.logging.log4j.LogManager;
@@ -33,7 +34,7 @@ public class DefaultAlarmService implements AlarmService {
         int jobId = job.getId();
 
         // 解析告警邮箱（逗号分隔）
-        String emails = alarmEmail != null ? alarmEmail.trim() : "";
+        String emails = StringUtil.trimToEmpty(alarmEmail);
         if (emails.isEmpty()) {
             log.warn("[z-schedule] No alarm email configured for job={}", jobId);
             return;
