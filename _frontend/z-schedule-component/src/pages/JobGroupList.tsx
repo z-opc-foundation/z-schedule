@@ -103,7 +103,7 @@ const JobGroupList: React.FC = () => {
                 cardExtra={
                     <Space>
                         <Button icon={<ReloadOutlined/>} onClick={load}>刷新</Button>
-                        <Button type="primary" icon={<PlusOutlined/>} onClick={handleAdd}>新增执行器</Button>
+                        <Button type="primary" icon={<PlusOutlined/>} onClick={handleAdd}>新增</Button>
                     </Space>
                 }
                 emptyTitle="还没有执行器"
