@@ -140,17 +140,20 @@ public class LeaderElector {
     }
 
     /**
-     * 尝试抢占 Leader（仅当当前无主或前任 Leader 已过期）
+     * 尝试抢占 Leader（仅当当前无主、前任 Leader 已过期，或行仍登记为本实例——
+     * 后者覆盖"续约瞬时失败刚降级"的形状：行还是自己的，不补这个分支就要白等满 30s 租约）。
      */
     private void tryAcquire() {
         Date now = new Date();
         Date newExpire = new Date(now.getTime() + LEADER_TTL_SECONDS * 1000L);
-        // 关键: WHERE id=1 AND (owner IS NULL OR expire_time < NOW())
+        // 关键: WHERE id=1 AND (owner IS NULL OR expire_time < NOW() OR owner = 本实例)
         // MySQL InnoDB 行锁原子性保证集群中只有一个 UPDATE 成功
         int rows = jobLeaderMapper.update(null,
                 new LambdaUpdateWrapper<JobLeaderDO>()
                         .eq(JobLeaderDO::getId, JobLeaderDO.SINGLETON_ID)
-                        .and(w -> w.isNull(JobLeaderDO::getOwner).or().lt(JobLeaderDO::getExpireTime, now))
+                        .and(w -> w.isNull(JobLeaderDO::getOwner)
+                                .or().lt(JobLeaderDO::getExpireTime, now)
+                                .or().eq(JobLeaderDO::getOwner, instanceId))
                         .set(JobLeaderDO::getOwner, instanceId)
                         .set(JobLeaderDO::getHost, host)
                         .set(JobLeaderDO::getExpireTime, newExpire));

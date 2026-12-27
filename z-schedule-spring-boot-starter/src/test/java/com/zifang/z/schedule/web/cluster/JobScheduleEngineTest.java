@@ -559,6 +559,97 @@ public class JobScheduleEngineTest {
                 + (tickNanos / 1_000_000L) + " ms", tickNanos < 200_000_000L);
     }
 
+    // ---- Leadership 闸门 ----
+
+    /**
+     * 续约失败降级后，引擎若继续持有排期，旧 Leader 会每秒触发本地 handler，与新 Leader 双跑
+     * 直到进程重启（reconcile 又被 isLeader 闸门拦住，脏轮永远清不掉）。降级后第一次 tick 必须清空
+     * 任期内的排期；重新当选后由 reconcile 从 DB 重建。
+     */
+    @Test
+    public void 降级后tick不再派发且清空任期排期() {
+        engine.scheduleJob(fixRateJob(171, 1000L), base);
+        assertEquals(1, engine.scheduledJobCount());
+
+        leaderElector.leader = false;
+        assertFalse("非 Leader 不得挂新轮", engine.scheduleJob(fixRateJob(172, 1000L), base));
+        for (int sec = 1; sec <= 2; sec++) {
+            engine.tick(base + sec * 1000L);
+        }
+        triggerService.awaitQuietly();
+        assertEquals("降级节点不得触发", 0, triggerService.invocations.size());
+        assertEquals("降级即清空任期内的排期", 0, engine.scheduledJobCount());
+
+        // 重新当选：reconcile 从 DB 重建排期，调度恢复
+        leaderElector.leader = true;
+        jobInfoService.store.put(171, fixRateJob(171, 1000L));
+        engine.reloadJobs(base + 3000L);
+        assertEquals(1, engine.scheduledJobCount());
+        engine.tick(base + 4000L);
+        assertEquals("恢复 Leader 后调度应继续", 1, awaitCount(triggerService.invocations, 1));
+    }
+
+    /** FIX_DELAY 的下一轮只能由完成回调挂：降级期间回调不得挂轮，恢复后照常。 */
+    @Test
+    public void 降级期间FIX_DELAY完成回调不得挂轮() {
+        JobInfo job = fixDelayJob(173, 2000L, null);
+        engine.scheduleJob(job, base);
+        engine.tick(base + 1000L);
+        assertEquals(1, awaitCount(triggerService.invocations, 1));
+        assertEquals("FIX_DELAY 执行中不挂轮", 0L, engine.nextFireTime(173));
+
+        leaderElector.leader = false;
+        engine.completeJob(173, base + 2000L);
+        assertEquals("降级期间完成回调不得重挂", 0L, engine.nextFireTime(173));
+
+        leaderElector.leader = true;
+        engine.completeJob(173, base + 3000L);
+        assertEquals("恢复 Leader 后完成回调照常重挂", base + 5000L, engine.nextFireTime(173));
+    }
+
+    /**
+     * reload 的"快照-清空-重建"与 tick 的重挂、completeJob 的重挂并发交错时，clear 会吞掉刚挂上的
+     * 下一轮：FIX_DELAY 静默停摆，cron 类近秒重复触发。三者必须经同一把锁串行化——
+     * 压 60 轮并发 reload，FIX_DELAY 链不得断。
+     */
+    @Test
+    public void 并发reload不得让FIX_DELAY停摆() throws Exception {
+        triggerService.sleepMs = 0;
+        jobInfoService.store.put(181, fixDelayJob(181, 1000L, null));
+        engine.reloadJobs(base);
+
+        final int expected = 15;
+        AtomicBoolean reloading = new AtomicBoolean(true);
+        Thread reloadThread = new Thread(new Runnable() {
+            public void run() {
+                long at = base;
+                while (reloading.get()) {
+                    engine.reloadJobs(at);
+                    at += 250L;
+                    try {
+                        Thread.sleep(2L);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+            }
+        }, "z-schedule-test-reload");
+        reloadThread.start();
+        try {
+            for (int sec = 1; sec <= expected + 10; sec++) {
+                engine.tick(base + sec * 1000L);
+                // 模拟执行结束后的完成回调（真实链路由 JobTriggerServiceImpl 调用）
+                engine.completeJob(181, base + sec * 1000L);
+            }
+        } finally {
+            reloading.set(false);
+            reloadThread.join(5000L);
+        }
+        assertTrue("FIX_DELAY 在并发 reload 下停摆了: 触发 " + countIds(181) + " 次",
+                awaitJobCount(181, expected) >= expected);
+    }
+
     // ---- 断言辅助 ----
 
     private JobInfo cronJob(int id, String cron) {

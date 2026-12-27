@@ -39,6 +39,10 @@ import java.util.concurrent.TimeUnit;
  * <p>
  * <b>阻塞策略</b>由 {@link #dispatch} 兑现（SERIAL_EXECUTION 排队 / DISCARD_LATER 丢弃 /
  * COVER_EARLY 中断在跑的那次），排队不占用线程池 worker：一个任务同时只有一个链式任务在池里。
+ * <p>
+ * <b>Leadership 闸门</b>：注入 {@link LeaderElector} 后，tick / 装载 / FIX_DELAY 重挂都只在
+ * 当选 Leader 时执行，且续约失败降级后第一次 tick 即清空任期内的排期——否则旧 Leader 的轮
+ * 会继续触发本地 handler，与新 Leader 双跑直到进程重启。未注入 elector（嵌入式/测试直驱）时闸门恒开。
  */
 public class JobScheduleEngine {
 
@@ -58,6 +62,13 @@ public class JobScheduleEngine {
             });
 
     private final ScheduleRing ring = new ScheduleRing();
+
+    /**
+     * reload 的"快照-清空-重建"必须与 tick 的 poll→push、completeJob 的重挂互斥：
+     * 并发交错时 clear 会吞掉刚挂上的下一轮（FIX_DELAY 由此静默停摆），
+     * 或把"刚触发完、尚未重挂"的任务按在场记录重建出近秒重复触发。
+     */
+    private final Object ringLock = new Object();
 
     /** jobId -> 调度快照（含 cron 与下次触发时间），tick 线程只读它。 */
     private final Map<Integer, ScheduledJob> scheduled = new ConcurrentHashMap<Integer, ScheduledJob>();
@@ -216,34 +227,58 @@ public class JobScheduleEngine {
         if (!running) {
             return;
         }
-        try {
-            List<Integer> dueJobs = ring.poll(now);
-            for (int i = 0; i < dueJobs.size(); i++) {
-                int jobId = dueJobs.get(i);
-                ScheduledJob job = scheduled.get(jobId);
-                if (job == null) {
-                    continue;
-                }
-                dispatch(job, now);
+        if (!schedulingAllowed()) {
+            demoteClearRing();
+            return;
+        }
+        synchronized (ringLock) {
+            try {
+                List<Integer> dueJobs = ring.poll(now);
+                for (int i = 0; i < dueJobs.size(); i++) {
+                    int jobId = dueJobs.get(i);
+                    ScheduledJob job = scheduled.get(jobId);
+                    if (job == null) {
+                        continue;
+                    }
+                    dispatch(job, now);
 
-                long nextMs = computeNextFireMs(job, now);
-                if (nextMs > 0) {
-                    job.nextFireMs = nextMs;
-                    ring.push(jobId, nextMs, now);
-                    pendingPersist.put(jobId, new long[]{now, nextMs});
-                } else if (TriggerTypeEnum.FIX_DELAY.getCode().equals(triggerTypeOf(job.info))) {
-                    // 等 completeJob() 在本次执行结束后重新挂轮
-                    job.nextFireMs = 0L;
-                    pendingPersist.put(jobId, new long[]{now, 0L});
-                } else {
-                    // cron 已无未来时间 / fixInterval 被改成非法值：彻底摘除
-                    scheduled.remove(jobId);
-                    pendingPersist.remove(jobId);
+                    long nextMs = computeNextFireMs(job, now);
+                    if (nextMs > 0) {
+                        job.nextFireMs = nextMs;
+                        ring.push(jobId, nextMs, now);
+                        pendingPersist.put(jobId, new long[]{now, nextMs});
+                    } else if (TriggerTypeEnum.FIX_DELAY.getCode().equals(triggerTypeOf(job.info))) {
+                        // 等 completeJob() 在本次执行结束后重新挂轮
+                        job.nextFireMs = 0L;
+                        pendingPersist.put(jobId, new long[]{now, 0L});
+                    } else {
+                        // cron 已无未来时间 / fixInterval 被改成非法值：彻底摘除
+                        scheduled.remove(jobId);
+                        pendingPersist.remove(jobId);
+                    }
                 }
+                sweepTimeouts(now);
+            } catch (Exception e) {
+                logger.error("[z-schedule] Tick error", e);
             }
-            sweepTimeouts(now);
-        } catch (Exception e) {
-            logger.error("[z-schedule] Tick error", e);
+        }
+    }
+
+    /** 引擎是否该继续排期：未接 elector（嵌入式/测试直驱）时恒真。 */
+    private boolean schedulingAllowed() {
+        return leaderElector == null || leaderElector.isLeader();
+    }
+
+    /**
+     * 降级/未当选：清掉任期内的排期与积压的落库项。
+     * 不清的话旧 Leader 的轮会继续触发本地 handler，与新 Leader 双跑直到进程重启；
+     * 重新当选后由 reconcile（reloadJobs）从 DB 重建排期。
+     */
+    private void demoteClearRing() {
+        synchronized (ringLock) {
+            ring.clear();
+            scheduled.clear();
+            pendingPersist.clear();
         }
     }
 
@@ -303,6 +338,7 @@ public class JobScheduleEngine {
         }
 
         boolean submit;
+        int gen;
         synchronized (state) {
             ExecutorBlockStrategyEnum strategy = blockStrategyOf(job.info);
             if (state.executing) {
@@ -327,7 +363,9 @@ public class JobScheduleEngine {
             submit = !state.executing;
             if (submit) {
                 state.executing = true;
+                state.chainSeq++;
             }
+            gen = state.chainSeq;
         }
 
         if (!submit) {
@@ -344,7 +382,11 @@ public class JobScheduleEngine {
         try {
             Future<?> future = pool.submit(chain);
             synchronized (state) {
-                state.future = future;
+                // submit 与登记之间链可能已跑完甚至被续链：代际不匹配就放弃登记，
+                // 否则 COVER_EARLY/超时的 cancel 会打在已完成的旧 Future 上，中断落空
+                if (state.chainSeq == gen) {
+                    state.future = future;
+                }
             }
         } catch (RuntimeException e) {
             synchronized (state) {
@@ -423,6 +465,7 @@ public class JobScheduleEngine {
                     RunState self = state;
                     ScheduledJob jobRef = job;
                     self.executing = true;
+                    self.chainSeq++;
                     try {
                         self.future = poolFor(jobRef.info.getId()).submit(new Runnable() {
                             public void run() {
@@ -520,22 +563,28 @@ public class JobScheduleEngine {
         if (info == null || info.getId() <= 0) {
             return false;
         }
-        long now = nowMs;
-        if (info.getTriggerStatus() != 1) {
-            unscheduleJob(info.getId());
+        if (!schedulingAllowed()) {
+            // 非 Leader 不挂轮，等重新当选后 reconcile 重建，避免与新 Leader 双跑
             return false;
         }
-        ScheduledJob job = toScheduledJob(info, now);
-        if (job == null) {
-            unscheduleJob(info.getId());
-            return false;
+        synchronized (ringLock) {
+            long now = nowMs;
+            if (info.getTriggerStatus() != 1) {
+                unscheduleJobLocked(info.getId());
+                return false;
+            }
+            ScheduledJob job = toScheduledJob(info, now);
+            if (job == null) {
+                unscheduleJobLocked(info.getId());
+                return false;
+            }
+            scheduled.put(job.info.getId(), job);
+            if (job.nextFireMs > 0) {
+                ring.push(job.info.getId(), job.nextFireMs, now);
+                pendingPersist.put(job.info.getId(), new long[]{now, job.nextFireMs});
+            }
+            return true;
         }
-        scheduled.put(job.info.getId(), job);
-        if (job.nextFireMs > 0) {
-            ring.push(job.info.getId(), job.nextFireMs, now);
-            pendingPersist.put(job.info.getId(), new long[]{now, job.nextFireMs});
-        }
-        return true;
     }
 
     /**
@@ -544,6 +593,12 @@ public class JobScheduleEngine {
      * @return true 表示确实摘下了一个在调度的任务
      */
     public boolean unscheduleJob(int jobId) {
+        synchronized (ringLock) {
+            return unscheduleJobLocked(jobId);
+        }
+    }
+
+    private boolean unscheduleJobLocked(int jobId) {
         boolean changed = scheduled.remove(jobId) != null;
         changed |= ring.remove(jobId);
         pendingPersist.remove(jobId);
@@ -642,6 +697,10 @@ public class JobScheduleEngine {
         if (!initialized) {
             start();
         }
+        if (!schedulingAllowed()) {
+            // 非 Leader 不重建轮：重建出的排期只会在降级 tick 里被清掉，白做且有双跑窗口
+            return;
+        }
         long now = wallClockMs;
         List<JobInfo> running;
         try {
@@ -654,56 +713,58 @@ public class JobScheduleEngine {
             running = Collections.emptyList();
         }
 
-        Map<Integer, ScheduledJob> previous = new HashMap<Integer, ScheduledJob>(scheduled);
-        Map<Integer, Long> armedAt = new HashMap<Integer, Long>();
-        for (Integer jobId : previous.keySet()) {
-            // 0 有两种含义：还没挂上，或这一次正在跑（poll 会把已触发的条目摘出 scheduledSec）
-            armedAt.put(jobId, ring.nextFireTime(jobId));
-        }
-
-        Map<Integer, ScheduledJob> reloaded = new ConcurrentHashMap<Integer, ScheduledJob>();
-        ring.clear();
-        int loaded = 0;
-        for (JobInfo info : running) {
-            try {
-                ScheduledJob kept = previous.get(info.getId());
-                Long armed = armedAt.get(info.getId());
-                ScheduledJob job;
-                if (kept == null || armed == null || !sameSchedulePlan(kept.info, info)) {
-                    job = toScheduledJob(info, now);
-                } else if (armed > 0L) {
-                    job = new ScheduledJob(info, kept.cron, armed);
-                } else if (TriggerTypeEnum.FIX_DELAY.getCode().equals(triggerTypeOf(info))) {
-                    // 在跑的这一轮还没回调 completeJob，保持不挂轮
-                    job = new ScheduledJob(info, kept.cron, 0L);
-                } else {
-                    // 刚触发完、还没来得及重挂：按 DB 里的 last_time 算，别停在原地
-                    job = toScheduledJob(info, now);
-                }
-                if (job == null) {
-                    continue;
-                }
-                reloaded.put(info.getId(), job);
-                if (job.nextFireMs > 0) {
-                    ring.push(info.getId(), job.nextFireMs, now);
-                }
-                loaded++;
-            } catch (Exception e) {
-                logger.warn("[z-schedule] Skip job {} during reload: {}", info.getId(), e.toString());
+        synchronized (ringLock) {
+            Map<Integer, ScheduledJob> previous = new HashMap<Integer, ScheduledJob>(scheduled);
+            Map<Integer, Long> armedAt = new HashMap<Integer, Long>();
+            for (Integer jobId : previous.keySet()) {
+                // 0 有两种含义：还没挂上，或这一次正在跑（poll 会把已触发的条目摘出 scheduledSec）
+                armedAt.put(jobId, ring.nextFireTime(jobId));
             }
-        }
-        // DB 里已停止/删除的任务从轮和快照一起摘除；正在跑的那次不强行中断
-        for (Integer jobId : scheduled.keySet()) {
-            if (!reloaded.containsKey(jobId)) {
-                ring.remove(jobId);
-                scheduled.remove(jobId);
-                pendingPersist.remove(jobId);
-            }
-        }
-        scheduled.putAll(reloaded);
 
-        logger.info("[z-schedule] Engine loaded {} jobs into ring (ringTotal={}, overflow={}, dropped={})",
-                loaded, ring.totalSize(), ring.overflowSize(), scheduled.size() - loaded);
+            Map<Integer, ScheduledJob> reloaded = new ConcurrentHashMap<Integer, ScheduledJob>();
+            ring.clear();
+            int loaded = 0;
+            for (JobInfo info : running) {
+                try {
+                    ScheduledJob kept = previous.get(info.getId());
+                    Long armed = armedAt.get(info.getId());
+                    ScheduledJob job;
+                    if (kept == null || armed == null || !sameSchedulePlan(kept.info, info)) {
+                        job = toScheduledJob(info, now);
+                    } else if (armed > 0L) {
+                        job = new ScheduledJob(info, kept.cron, armed);
+                    } else if (TriggerTypeEnum.FIX_DELAY.getCode().equals(triggerTypeOf(info))) {
+                        // 在跑的这一轮还没回调 completeJob，保持不挂轮
+                        job = new ScheduledJob(info, kept.cron, 0L);
+                    } else {
+                        // 刚触发完、还没来得及重挂：按 DB 里的 last_time 算，别停在原地
+                        job = toScheduledJob(info, now);
+                    }
+                    if (job == null) {
+                        continue;
+                    }
+                    reloaded.put(info.getId(), job);
+                    if (job.nextFireMs > 0) {
+                        ring.push(info.getId(), job.nextFireMs, now);
+                    }
+                    loaded++;
+                } catch (Exception e) {
+                    logger.warn("[z-schedule] Skip job {} during reload: {}", info.getId(), e.toString());
+                }
+            }
+            // DB 里已停止/删除的任务从轮和快照一起摘除；正在跑的那次不强行中断
+            for (Integer jobId : scheduled.keySet()) {
+                if (!reloaded.containsKey(jobId)) {
+                    ring.remove(jobId);
+                    scheduled.remove(jobId);
+                    pendingPersist.remove(jobId);
+                }
+            }
+            scheduled.putAll(reloaded);
+
+            logger.info("[z-schedule] Engine loaded {} jobs into ring (ringTotal={}, overflow={}, dropped={})",
+                    loaded, ring.totalSize(), ring.overflowSize(), scheduled.size() - loaded);
+        }
     }
 
     /** 两个定义里"会改变排期结果"的字段是否一致；不一致才允许 reconcile 重算下次触发时间。 */
@@ -731,22 +792,27 @@ public class JobScheduleEngine {
 
     /** 显式时钟版本的 {@link #completeJob(int)}。 */
     public void completeJob(int jobId, long nowMs) {
-        ScheduledJob job = scheduled.get(jobId);
-        if (job == null || job.info.getTriggerStatus() != 1) {
+        if (!schedulingAllowed()) {
             return;
         }
-        if (!TriggerTypeEnum.FIX_DELAY.getCode().equals(triggerTypeOf(job.info))) {
-            return;
+        synchronized (ringLock) {
+            ScheduledJob job = scheduled.get(jobId);
+            if (job == null || job.info.getTriggerStatus() != 1) {
+                return;
+            }
+            if (!TriggerTypeEnum.FIX_DELAY.getCode().equals(triggerTypeOf(job.info))) {
+                return;
+            }
+            long interval = intervalOf(job.info);
+            if (interval <= 0) {
+                return;
+            }
+            long now = nowMs;
+            long nextMs = now + interval;
+            job.nextFireMs = nextMs;
+            ring.push(jobId, nextMs, now);
+            pendingPersist.put(jobId, new long[]{now, nextMs});
         }
-        long interval = intervalOf(job.info);
-        if (interval <= 0) {
-            return;
-        }
-        long now = nowMs;
-        long nextMs = now + interval;
-        job.nextFireMs = nextMs;
-        ring.push(jobId, nextMs, now);
-        pendingPersist.put(jobId, new long[]{now, nextMs});
     }
 
     // ---- 监控 / 诊断 ----
@@ -839,6 +905,8 @@ public class JobScheduleEngine {
         volatile long startedAtMs;
         boolean executing;
         boolean coverBeforeStart;
+        /** 链的代际：每次起链自增，submit 后的登记以代际匹配为准，避免 cancel 打在旧 Future 上。 */
+        int chainSeq;
         Future<?> future;
         long discardedCount;
         long coveredCount;
