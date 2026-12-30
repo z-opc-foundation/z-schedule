@@ -86,7 +86,7 @@
     <properties>
         <z-meta.version>1.0.2</z-meta.version>
         <!-- CI-friendly 版本根 (发版改这一处即可) -->
-        <revision>1.0.7</revision>
+        <revision>1.0.8</revision>
 
         <!-- 版本口径由 parent 链下发。删掉的每一格都连带删掉了它在 4 个 pom 里的全部引用
              （引用没删干净会在子 pom 上炸成 "'dependencies.dependency.version' … must be a valid version"）：
@@ -266,6 +266,23 @@
         </plugins>
     </build>
     <profiles>
+        <profile>
+            <id>nexus</id>
+            <activation>
+                <activeByDefault>true</activeByDefault>
+            </activation>
+            <distributionManagement>
+                <repository>
+                    <id>nexus-releases</id>
+                    <url>http://192.168.31.136:30820/repository/maven-releases/</url>
+                </repository>
+                <snapshotRepository>
+                    <id>nexus-snapshots</id>
+                    <url>http://192.168.31.136:30820/repository/maven-snapshots/</url>
+                </snapshotRepository>
+            </distributionManagement>
+        </profile>
+
         <profile>
             <id>central</id>
             <properties>
