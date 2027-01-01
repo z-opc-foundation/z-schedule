@@ -3,6 +3,7 @@ package com.zifang.z.schedule.web.controller;
 import com.zifang.z.schedule.core.handler.IJobHandler;
 import com.zifang.z.schedule.core.model.ReturnT;
 import com.zifang.z.schedule.core.param.TriggerParam;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.Test;
 import org.springframework.context.support.StaticApplicationContext;
 
@@ -26,7 +27,7 @@ public class RemoteExecutorControllerTest {
         ctx.getBeanFactory().registerSingleton("stringHandler", handler);
         RemoteExecutorController controller = new RemoteExecutorController(ctx);
 
-        ReturnT<Map<String, Object>> ret = controller.run(param(101, "stringHandler", "payload", 777L));
+        ReturnT<Map<String, Object>> ret = controller.run(json(param(101, "stringHandler", "payload", 777L)));
 
         assertEquals(ReturnT.SUCCESS_CODE, ret.getCode());
         assertEquals(1, handler.calls.get());
@@ -47,7 +48,7 @@ public class RemoteExecutorControllerTest {
         param.setBroadcastIndex(1);
         param.setBroadcastTotal(3);
         param.setExecutorTimeout(9);
-        ReturnT<Map<String, Object>> ret = controller.run(param);
+        ReturnT<Map<String, Object>> ret = controller.run(json(param));
 
         assertEquals(ReturnT.SUCCESS_CODE, ret.getCode());
         assertEquals(1, handler.calls.get());
@@ -70,7 +71,7 @@ public class RemoteExecutorControllerTest {
         });
         RemoteExecutorController controller = new RemoteExecutorController(ctx);
 
-        ReturnT<Map<String, Object>> ret = controller.run(param(103, "failHandler", null, 1L));
+        ReturnT<Map<String, Object>> ret = controller.run(json(param(103, "failHandler", null, 1L)));
 
         assertEquals(409, ret.getCode());
         assertTrue(ret.getMsg().contains("业务冲突"));
@@ -87,7 +88,7 @@ public class RemoteExecutorControllerTest {
         });
         RemoteExecutorController controller = new RemoteExecutorController(ctx);
 
-        ReturnT<Map<String, Object>> ret = controller.run(param(104, "boomHandler", null, 1L));
+        ReturnT<Map<String, Object>> ret = controller.run(json(param(104, "boomHandler", null, 1L)));
 
         assertEquals(500, ret.getCode());
         assertTrue(ret.getMsg().contains("boom-remote"));
@@ -98,7 +99,7 @@ public class RemoteExecutorControllerTest {
         StaticApplicationContext ctx = new StaticApplicationContext();
         RemoteExecutorController controller = new RemoteExecutorController(ctx);
 
-        ReturnT<Map<String, Object>> ret = controller.run(param(105, "missingHandler", null, 1L));
+        ReturnT<Map<String, Object>> ret = controller.run(json(param(105, "missingHandler", null, 1L)));
 
         assertEquals(404, ret.getCode());
         assertTrue(ret.getMsg().contains("missingHandler"));
@@ -110,8 +111,8 @@ public class RemoteExecutorControllerTest {
         RemoteExecutorController controller = new RemoteExecutorController(ctx);
 
         assertEquals(400, controller.run(null).getCode());
-        assertEquals(400, controller.run(param(0, "any", null, 1L)).getCode());
-        assertEquals(400, controller.run(param(106, "  ", null, 1L)).getCode());
+        assertEquals(400, controller.run(json(param(0, "any", null, 1L))).getCode());
+        assertEquals(400, controller.run(json(param(106, "  ", null, 1L))).getCode());
     }
 
     @Test
@@ -120,11 +121,21 @@ public class RemoteExecutorControllerTest {
         ctx.getBeanFactory().registerSingleton("noExec", new Object());
         RemoteExecutorController controller = new RemoteExecutorController(ctx);
 
-        ReturnT<Map<String, Object>> ret = controller.run(param(107, "noExec", null, 1L));
+        ReturnT<Map<String, Object>> ret = controller.run(json(param(107, "noExec", null, 1L)));
 
         assertEquals(404, ret.getCode());
         assertTrue(ret.getMsg().contains("execute(String)"));
         assertTrue(ret.getMsg().contains("TriggerParam"));
+    }
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    private static String json(TriggerParam param) {
+        try {
+            return JSON.writeValueAsString(param);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static TriggerParam param(int jobId, String handler, String params, long logId) {

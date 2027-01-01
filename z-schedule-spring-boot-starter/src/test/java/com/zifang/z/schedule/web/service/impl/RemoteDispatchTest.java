@@ -161,7 +161,7 @@ public class RemoteDispatchTest {
         final TestServer server = startServer(true, new StubResponder() {
             public void respond(RecordedRequest req, HttpExchange exchange) throws IOException {
                 TriggerParam param = MAPPER.readValue(req.body, TriggerParam.class);
-                ReturnT<Map<String, Object>> result = controller.run(param);
+                ReturnT<Map<String, Object>> result = controller.run(MAPPER.writeValueAsString(param));
                 writeJson(exchange, 200, MAPPER.writeValueAsString(result));
             }
         });

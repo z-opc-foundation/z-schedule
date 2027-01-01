@@ -1,5 +1,6 @@
 package com.zifang.z.schedule.web.controller;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zifang.z.schedule.core.model.ReturnT;
 import com.zifang.z.schedule.core.param.TriggerParam;
 import org.apache.logging.log4j.LogManager;
@@ -36,14 +37,28 @@ public class RemoteExecutorController {
 
     private static final Logger logger = LogManager.getLogger(RemoteExecutorController.class);
 
+    private static final ObjectMapper PARAM_MAPPER = new ObjectMapper();
+
     private final ApplicationContext applicationContext;
 
     public RemoteExecutorController(ApplicationContext applicationContext) {
         this.applicationContext = applicationContext;
     }
 
+    /**
+     * 自己按 camelCase 反序列化：宿主（z-team JacksonConfig）可能把全局 ObjectMapper 设成 SNAKE_CASE，
+     * 而 RemoteExecutorClient 固定发 camelCase 字段（jobId/executorHandler），直接 @RequestBody
+     * 在 SNAKE_CASE 宿主下会全丢字段（实测 jobId=0 → 400 jobId 不能为空）。
+     */
     @PostMapping("/run")
-    public ReturnT<Map<String, Object>> run(@RequestBody TriggerParam triggerParam) {
+    public ReturnT<Map<String, Object>> run(@RequestBody(required = false) String body) {
+        TriggerParam triggerParam;
+        try {
+            triggerParam = body == null || body.trim().isEmpty()
+                    ? new TriggerParam() : PARAM_MAPPER.readValue(body, TriggerParam.class);
+        } catch (Exception e) {
+            return ReturnT.fail(400, "请求体解析失败: " + describe(e));
+        }
         if (triggerParam == null || triggerParam.getJobId() <= 0) {
             return ReturnT.fail(400, "jobId 不能为空");
         }
