@@ -19,7 +19,7 @@
 |------|-----|
 | **仓库** | `z-schedule` |
 | **Maven 坐标** | `io.github.yuku123:z-schedule:${revision}`（聚合）· `-core` · `-spring-boot-starter` |
-| **当前版本** | `1.0.7`（根 POM `<revision>`，CI-friendly versions + flatten-maven-plugin `oss` 模式） |
+| **当前版本** | `1.0.8`（根 POM `<revision>`，CI-friendly versions + flatten-maven-plugin `oss` 模式） |
 | **父项目** | `io.github.yuku123:z-boot-parent:1.2.4`（`<relativePath/>` 留空，parent 在 repo1 不在磁盘） |
 | **Maven Central** | 已发布：`z-schedule` / `z-schedule-core` / `z-schedule-spring-boot-starter` 的 **1.0.4 / 1.0.5 / 1.0.6 / 1.0.7** 从 repo1 取 `.pom` 均回 200；`z-schedule-admin` 三个版本全 404（设计上不发布） |
 | **默认端口** | 本地直跑 **8080**、context-path 为空（`application.yml` 从没设过 `server.*`）；容器面才是 `18086` + `/meta` |
@@ -28,7 +28,7 @@
 
 ⚠ 关于"版本单一来源"：根 `<revision>` 只管聚合/core/starter 三件。`z-schedule-admin` 有自己的
 `<version>1.0.0</version>`（**不跟 revision 走**），产物是 `z-schedule-admin/target/z-schedule-admin-1.0.0-exec.jar`；
-它另用一条 `<z-schedule.version>` 属性（现值 `1.0.7`）来消费本仓 starter —— 抬版时这两处都得对上，
+它另用一条 `<z-schedule.version>` 属性（现值 `1.0.8`）来消费本仓 starter —— 抬版时这两处都得对上，
 抄死版本号会怎么坏，五种形状实测见 [`_doc/005_testing/e2e/README.md`](_doc/005_testing/e2e/README.md) §14。
 
 ---
@@ -114,7 +114,7 @@
 
 ```
 z-schedule/
-├── pom.xml                          # 根聚合 POM：继承 z-boot-parent:1.2.4，<revision>=1.0.7，常开 flatten(oss)
+├── pom.xml                          # 根聚合 POM：继承 z-boot-parent:1.2.4，<revision>=1.0.8，常开 flatten(oss)
 ├── z-schedule-core/                 # 无 Spring 依赖的底层：entity/model、10 个 ExecutorRouter、
 │                                    #   枚举（阻塞/路由/过期/GLUE/状态/触发码）、IJobHandler、CronExpression、
 │                                    #   ScheduleProperties（z.schedule.* 的载体）
@@ -176,7 +176,7 @@ mvn clean install -DskipTests
 <dependency>
     <groupId>io.github.yuku123</groupId>
     <artifactId>z-schedule-spring-boot-starter</artifactId>
-    <version>1.0.7</version>
+    <version>1.0.8</version>
 </dependency>
 ```
 
