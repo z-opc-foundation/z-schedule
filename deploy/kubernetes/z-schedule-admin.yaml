@@ -80,7 +80,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: z-schedule-admin
-          image: z-schedule-admin:20270101-03f7b5a155
+          image: z-schedule-admin:20270101-0bee4abbcf
           imagePullPolicy: Never
           ports:
             - name: http
