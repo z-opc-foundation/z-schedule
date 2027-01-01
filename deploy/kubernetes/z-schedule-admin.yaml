@@ -1,0 +1,166 @@
+# ============================================================
+# z-schedule-admin 独立部署清单（namespace z-schedule，目标节点 zifang002）
+# ============================================================
+# 调度中心独立工作负载：自带 UI（static/，base=/ ⇒ context-path 留空）+ 管理 API + 引擎。
+# 与 z-opc-main 内嵌的 z-schedule-spring-boot-starter 共用 oc 库的 z_schedule_* 六张表，
+# 通过 z_schedule_job_leader 单行行锁选主（TTL 30s / 5s 一轮）：两节点中**仅一个 Leader 派发**，
+# 另一个 follower；谁挂了另一个自动接管（LeaderElector 设计如此）。
+#
+# 镜像不进 registry：节点上 docker build 后 docker save | ctr images import - 并复核，
+#   Deployment 用 imagePullPolicy: Never，image 为裸 tag（不带 registry 前缀）。
+#
+# 前置 secret（值不进仓，由集群现场从 aliyun-db 复制）：
+#   kubectl -n z-schedule create secret generic z-schedule-db \
+#     --from-literal=db-host=... --from-literal=db-url=... \
+#     --from-literal=db-username=... --from-literal=db-password=...
+#
+# 暴露面（当前仅内网）：ClusterIP 18086 + NodePort 31892（管理台 http://<node>:31892/）。
+#   ⚠ z.schedule.accessToken 未配置（演示模式：管理面敞开）⇒ 不挂公网域名，仅内网 NodePort。
+#   探针：/actuator/health/{liveness,readiness}（application.yml 顶层 management.* 显式建组，
+#   readiness 组含 db —— 库挂则不就绪；liveness 不含 db）。
+# 发布顺序硬闸门：先灌镜像进节点 containerd 并复核，再 apply 本清单。
+apiVersion: v1
+kind: Service
+metadata:
+  name: z-schedule-admin
+  namespace: z-schedule
+  labels:
+    app.kubernetes.io/name: z-schedule-admin
+    app.kubernetes.io/part-of: z-schedule
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: z-schedule-admin
+  ports:
+    - name: http
+      port: 18086
+      targetPort: 18086
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: z-schedule-admin-np
+  namespace: z-schedule
+  labels:
+    app.kubernetes.io/name: z-schedule-admin
+    app.kubernetes.io/part-of: z-schedule
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: z-schedule-admin
+  ports:
+    - name: http
+      port: 18086
+      targetPort: 18086
+      nodePort: 31892
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: z-schedule-admin
+  namespace: z-schedule
+  labels:
+    app.kubernetes.io/name: z-schedule-admin
+    app.kubernetes.io/part-of: z-schedule
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: z-schedule-admin
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: z-schedule-admin
+        app.kubernetes.io/part-of: z-schedule
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: zifang002
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: z-schedule-admin
+          image: z-schedule-admin:20270101-03f7b5a155
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 18086
+          env:
+            - name: TZ
+              value: Asia/Shanghai
+            - name: LANG
+              value: C.UTF-8
+            - name: LC_ALL
+              value: C.UTF-8
+            - name: JAVA_OPTS
+              value: -Xms512m -Xmx1g -Duser.timezone=Asia/Shanghai
+            - name: SERVER_PORT
+              value: "18086"
+            - name: SPRING_PROFILES_ACTIVE
+              value: default
+            - name: ZEXT_CONSOLE_URL
+              value: "http://z-opc-main.z-opc.svc.cluster.local:8888"
+            - name: Z_SCHEDULE_DB_MAX_ACTIVE
+              value: "40"
+            - name: Z_BASE_DB_SCHEDULE_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: z-schedule-db
+                  key: db-host
+            - name: Z_BASE_DB_SCHEDULE_PORT
+              value: "3306"
+            - name: Z_BASE_DB_SCHEDULE_DATABASE
+              value: "oc"
+            - name: Z_BASE_DB_SCHEDULE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: z-schedule-db
+                  key: db-username
+            - name: Z_BASE_DB_SCHEDULE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: z-schedule-db
+                  key: db-password
+            - name: SPRING_DATASOURCE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: z-schedule-db
+                  key: db-url
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: z-schedule-db
+                  key: db-username
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: z-schedule-db
+                  key: db-password
+          startupProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 18086
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 18086
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 18086
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 2Gi
